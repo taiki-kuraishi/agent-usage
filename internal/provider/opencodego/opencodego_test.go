@@ -106,7 +106,7 @@ func TestProviderFetch(t *testing.T) {
 		service := Provider{keys: nil, url: "http://127.0.0.1:0"}.Fetch(context.Background())
 
 		// Assert
-		want := report.Service{Name: "opencode-go", Error: "no API key: set OPENCODE_GO_API_KEY_<NAME>"}
+		want := report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME> or set OPENCODE_GO_API_KEY_<NAME>"}
 		if !reflect.DeepEqual(service, want) {
 			t.Errorf("Fetch() = %+v, want %+v", service, want)
 		}
