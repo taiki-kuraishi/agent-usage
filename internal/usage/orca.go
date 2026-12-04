@@ -31,6 +31,7 @@ type orcaLimits struct {
 type orcaInactive struct {
 	AccountID  string      `json:"accountId"`
 	RateLimits *orcaLimits `json:"rateLimits"`
+	IsFetching bool        `json:"isFetching"`
 }
 
 type orcaAccounts struct {
@@ -145,11 +146,14 @@ func managedService(name string, accounts *orcaAccounts, current *orcaLimits, in
 	first.Current = true
 	service := Service{Name: name, Accounts: []Account{first}}
 	for _, a := range inactive {
-		if a.RateLimits == nil {
+		switch {
+		case a.RateLimits != nil:
+			service.Accounts = append(service.Accounts, account(label(a.AccountID), a.RateLimits))
+		case a.IsFetching:
+			service.Accounts = append(service.Accounts, Account{Name: label(a.AccountID), Error: "orca is still fetching the usage of this account"})
+		default:
 			service.Accounts = append(service.Accounts, Account{Name: label(a.AccountID), Error: missing("rateLimits of " + a.AccountID)})
-			continue
 		}
-		service.Accounts = append(service.Accounts, account(label(a.AccountID), a.RateLimits))
 	}
 	return service
 }

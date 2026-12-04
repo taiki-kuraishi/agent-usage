@@ -26,4 +26,5 @@ jobs:
       - run: lefthook validate
       - run: go mod tidy -diff
       - run: golangci-lint run
+      - run: golangci-lint fmt --diff
       - run: go test ./...

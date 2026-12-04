@@ -46,7 +46,7 @@ func Collect(ctx context.Context, keys []Key) Report {
 	return Report{CheckedAt: time.Now(), Services: append(orca, openCode)}
 }
 
-// agy は reset の時刻を持たない枠（使っていない群）に 0 を返す
+// unixMilli は orca のミリ秒の時刻を time にし、0 以下（agy が使っていない群に返す 0）は時刻なしにする。
 func unixMilli(ms int64) *time.Time {
 	if ms <= 0 {
 		return nil

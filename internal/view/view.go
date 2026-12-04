@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	barWidth   = 24
+	barWidth   = 16
 	errorWidth = 72
 )
 
@@ -103,7 +103,9 @@ func resetsIn(at *time.Time, now time.Time) string {
 		return fmt.Sprintf("resets in %dd%dh", int(d.Hours())/24, int(d.Hours())%24)
 	case d >= time.Hour:
 		return fmt.Sprintf("resets in %dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-	default:
+	case d >= time.Minute:
 		return fmt.Sprintf("resets in %dm", int(d.Minutes()))
+	default:
+		return "resets in <1m"
 	}
 }

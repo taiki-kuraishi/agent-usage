@@ -26,14 +26,18 @@ type Key struct {
 }
 
 // KeysFromEnv は KEY=VALUE の並びから OpenCode Go の key を名前の順に取り出す。
+// 1. 前置きが付き、名前と値が空でない組だけを残す
+// 2. 名前を小文字にして、名前の順に並べる
 func KeysFromEnv(environ []string) []Key {
 	var keys []Key
 	for _, kv := range environ {
+		// Step 1: 前置きが付き、名前と値が空でない組だけを残す
 		name, value, _ := strings.Cut(kv, "=")
 		name, ok := strings.CutPrefix(name, KeyEnvPrefix)
 		if !ok || name == "" || value == "" {
 			continue
 		}
+		// Step 2: 名前を小文字にして、名前の順に並べる
 		keys = append(keys, Key{Name: strings.ToLower(name), Value: value})
 	}
 	slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.Name, b.Name) })
@@ -55,8 +59,8 @@ func openCodeGo(ctx context.Context, url string, keys []Key) Service {
 }
 
 type openCodeGoWindow struct {
-	Percent  *float64  `json:"percent"`
-	ResetsAt time.Time `json:"resetsAt"`
+	Percent  *float64   `json:"percent"`
+	ResetsAt *time.Time `json:"resetsAt"`
 }
 
 // openCodeGoAccount は 1 つの key で usage API を呼び、3 つの枠か、表示する失敗の文を返す。
@@ -114,12 +118,12 @@ func openCodeGoAccount(ctx context.Context, url string, key Key) Account {
 		name string
 		w    *openCodeGoWindow
 	}{{"5h", body.Usage.Rolling}, {"weekly", body.Usage.Weekly}, {"monthly", body.Usage.Monthly}} {
-		if w.w == nil || w.w.Percent == nil {
+		if w.w == nil || w.w.Percent == nil || w.w.ResetsAt == nil {
 			account.Windows = nil
 			account.Error = "unexpected response from opencode.ai: no " + w.name + " usage"
 			return account
 		}
-		account.Windows = append(account.Windows, Window{Name: w.name, UsedPercent: *w.w.Percent, ResetsAt: &w.w.ResetsAt})
+		account.Windows = append(account.Windows, Window{Name: w.name, UsedPercent: *w.w.Percent, ResetsAt: w.w.ResetsAt})
 	}
 	return account
 }

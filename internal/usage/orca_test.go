@@ -106,6 +106,23 @@ func TestParseOrca(t *testing.T) {
 		}
 	})
 
+	t.Run("orca が取得中のアカウントは、形の変化ではなく取得中と返す", func(t *testing.T) {
+		// Arrange
+		out := readOrcaRecording(t)
+		inactive := out["result"].(map[string]any)["rateLimits"].(map[string]any)["inactiveClaudeAccounts"].([]any)
+		inactive[1] = map[string]any{"accountId": "00000000-0000-0000-0000-000000000002", "rateLimits": nil, "updatedAt": 0, "isFetching": true}
+		data := marshal(t, out)
+
+		// Act
+		services := parseOrca(data)
+
+		// Assert
+		want := Account{Name: "claude1@example.com", Error: "orca is still fetching the usage of this account"}
+		if !reflect.DeepEqual(services[0].Accounts[2], want) {
+			t.Errorf("account = %+v, want %+v", services[0].Accounts[2], want)
+		}
+	})
+
 	t.Run("orca が失敗を返すと、3 つともその文を返す", func(t *testing.T) {
 		// Arrange
 		data := []byte(`{"ok":false,"error":{"code":"runtime_error","message":"Orca is not running"}}`)

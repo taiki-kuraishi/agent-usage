@@ -4,7 +4,7 @@ depends = ["lint:go", "lint:go-mod", "lint:lefthook", "lint:actions"]
 
 ["lint:go"]
 description = "Lint and check formatting of Go files"
-run = "golangci-lint run"
+run = ["golangci-lint run", "golangci-lint fmt --diff"]
 
 ["lint:go-mod"]
 description = "Check that go.mod and go.sum are tidy"
