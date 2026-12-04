@@ -3,48 +3,48 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"flag"
-	"fmt"
 	"os"
 
+	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/spf13/cobra"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 	"github.com/taiki-kuraishi/agent-usage/internal/view"
 )
 
-// main は claude・codex・agy・opencode-go の usage を集めて 1 回出す。
-// 1. flag を読む
-// 2. orca と OpenCode Go の usage を集める
-// 3. --json なら JSON を出して終わる
-// 4. それ以外は枠と bar の表示を出す
 func main() {
-	// Step 1: flag を読む
-	jsonOut := flag.Bool("json", false, "print the usage as JSON without decoration")
-	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: agent-usage [--json]\n\n"+
-			"Shows the usage of claude, codex and agy accounts from `orca account list --json`\n"+
-			"and of every OpenCode Go API key set as %s<NAME>.\n\n", usage.KeyEnvPrefix)
-		flag.PrintDefaults()
+	var jsonOut bool
+	cmd := &cobra.Command{
+		Use:   "agent-usage",
+		Short: "Show the usage of claude, codex, agy and OpenCode Go accounts",
+		Long: "Shows the usage of claude, codex and agy accounts from `orca account list --json`\n" +
+			"and of every OpenCode Go API key set as " + usage.KeyEnvPrefix + "<NAME>.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), jsonOut) },
 	}
-	flag.Parse()
-
-	// Step 2: orca と OpenCode Go の usage を集める
-	report := usage.Collect(context.Background(), usage.KeysFromEnv(os.Environ()))
-	// Step 3: --json なら JSON を出して終わる
-	if *jsonOut {
-		encoder := json.NewEncoder(os.Stdout)
-		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(report); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
-
-	// Step 4: それ以外は枠と bar の表示を出す
-	if _, err := lipgloss.Println(view.Render(report)); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "print the usage as JSON without decoration")
+	if err := fang.Execute(context.Background(), cmd); err != nil {
 		os.Exit(1)
 	}
+}
+
+// run は claude・codex・agy・opencode-go の usage を集めて出す。
+// 1. orca と OpenCode Go の usage を集める
+// 2. --json なら JSON を出して終わる
+// 3. それ以外は枠と bar の表示を出す
+func run(ctx context.Context, jsonOut bool) error {
+	// Step 1: orca と OpenCode Go の usage を集める
+	report := usage.Collect(ctx, usage.KeysFromEnv(os.Environ()))
+
+	// Step 2: --json なら JSON を出して終わる
+	if jsonOut {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	}
+
+	// Step 3: それ以外は枠と bar の表示を出す
+	_, err := lipgloss.Println(view.Render(report))
+	return err
 }
