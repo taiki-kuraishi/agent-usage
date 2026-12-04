@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/claude"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/codex"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/opencodego"
+	"github.com/taiki-kuraishi/agent-usage/internal/report"
 	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 	"github.com/taiki-kuraishi/agent-usage/internal/view"
 )
@@ -32,8 +34,10 @@ func main() {
 		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), opts) },
 	}
 	cmd.Flags().BoolVar(&opts.json, "json", false, "print the usage as JSON without decoration")
+	cmd.Flags().BoolVar(&opts.watch, "watch", false, fmt.Sprintf("keep the screen open and refresh every %s (r refreshes now, q quits)", view.RefreshInterval))
 	cmd.Flags().StringArrayVar(&opts.claudeDirs, "claude-dir", nil, "also read this claude config dir (CLAUDE_CONFIG_DIR); repeatable")
 	cmd.Flags().StringArrayVar(&opts.codexDirs, "codex-dir", nil, "also read this codex home (CODEX_HOME); repeatable")
+	cmd.MarkFlagsMutuallyExclusive("json", "watch")
 	if err := fang.Execute(context.Background(), cmd); err != nil {
 		os.Exit(1)
 	}
@@ -41,14 +45,15 @@ func main() {
 
 type options struct {
 	json       bool
+	watch      bool
 	claudeDirs []string
 	codexDirs  []string
 }
 
 // run は claude・codex・agy・opencode-go の usage を集めて出す。
 // 1. 探す dir と key を決め、サービスごとの provider を作る
-// 2. provider を並行に呼んで usage を集める
-// 3. --json なら JSON を出して終わる
+// 2. --watch なら、画面を開いたまま取り直し続ける
+// 3. usage を集め、--json なら JSON を出して終わる
 // 4. それ以外は枠と bar の表示を出す
 func run(ctx context.Context, opts options) error {
 	// Step 1: 探す dir と key を決め、サービスごとの provider を作る
@@ -64,18 +69,22 @@ func run(ctx context.Context, opts options) error {
 		opencodego.New(opencodego.KeysFromEnv(os.Environ())),
 	}
 
-	// Step 2: provider を並行に呼んで usage を集める
-	report := usage.Collect(ctx, providers)
+	// Step 2: --watch なら、画面を開いたまま取り直し続ける
+	collect := func() report.Report { return usage.Collect(ctx, providers) }
+	if opts.watch {
+		return view.Watch(collect)
+	}
 
-	// Step 3: --json なら JSON を出して終わる
+	// Step 3: usage を集め、--json なら JSON を出して終わる
+	r := collect()
 	if opts.json {
 		encoder := json.NewEncoder(os.Stdout)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		return encoder.Encode(r)
 	}
 
 	// Step 4: それ以外は枠と bar の表示を出す
-	_, err = lipgloss.Println(view.Render(report))
+	_, err = lipgloss.Println(view.Render(r))
 	return err
 }
 
