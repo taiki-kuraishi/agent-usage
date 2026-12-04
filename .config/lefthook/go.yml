@@ -1,9 +1,16 @@
 pre-commit:
   jobs:
-    - name: format-and-lint-go
+    - name: format-go-mod
       glob:
-        - "**/*.go"
         - go.mod
         - go.sum
       stage_fixed: true
-      run: go mod tidy && golangci-lint fmt && golangci-lint run
+      run: go mod tidy
+    - name: format-go
+      glob: &go-files
+        - "**/*.go"
+      stage_fixed: true
+      run: golangci-lint fmt
+    - name: lint-go
+      glob: *go-files
+      run: golangci-lint run
