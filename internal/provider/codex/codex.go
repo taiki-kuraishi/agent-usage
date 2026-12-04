@@ -1,16 +1,17 @@
 package codex
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -19,20 +20,35 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
-// Orca の codex の provider（stablyai/orca の src/main/rate-limits/providers/codex）と同じ endpoint と header にそろえる
-const usageURL = "https://chatgpt.com/backend-api/wham/usage"
+// requests は codex app-server に、agent-usage の名前で initialize してから account と rate limit を聞く。
+var requests = func() []byte {
+	info, _ := json.Marshal(map[string]string{"name": "agent-usage", "version": version()})
+	return []byte(`{"id":1,"method":"initialize","params":{"clientInfo":` + string(info) + "}}\n" +
+		`{"method":"initialized"}` + "\n" +
+		`{"id":2,"method":"account/read","params":{}}` + "\n" +
+		`{"id":3,"method":"account/rateLimits/read"}` + "\n")
+}()
 
-var client = &http.Client{Timeout: 10 * time.Second}
+// responses は requests のうち、応答のある要求の数。
+const responses = 3
 
-// Provider は codex の home の dir（CODEX_HOME）ごとに、ChatGPT の usage API を呼ぶ。
+// version は go install で入れた au の版を返す。手元の build では (devel) になる
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return info.Main.Version
+	}
+	return "(devel)"
+}
+
+// Provider は codex の home の dir（CODEX_HOME）ごとに、codex app-server に rate limit を聞く。
 type Provider struct {
 	dirs []string
-	url  string
+	run  func(ctx context.Context, dir string, requests []byte) ([]byte, error)
 }
 
 // New は system の dir・Orca のアカウント別の dir・extra を探す Provider を返す。
 // 1. system の dir（CODEX_HOME か ~/.codex）と Orca の codex-accounts/*/home のうち、auth.json があるものを並べる
-// 2. extra は auth.json が無くても並べ、無ければそれを表示する
+// 2. extra は auth.json が無くても並べ、ログインしていなければそれを表示する
 func New(home string, orcaDataDirs, extra []string) Provider {
 	system := os.Getenv("CODEX_HOME")
 	if system == "" {
@@ -53,16 +69,56 @@ func New(home string, orcaDataDirs, extra []string) Provider {
 		}
 	}
 
-	// Step 2: extra は auth.json が無くても並べ、無ければそれを表示する
+	// Step 2: extra は auth.json が無くても並べ、ログインしていなければそれを表示する
 	for _, d := range extra {
 		if d = filepath.Clean(d); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
-	return Provider{dirs: dirs, url: usageURL}
+	return Provider{dirs: dirs, run: runAppServer}
 }
 
-// Fetch は dir ごとに usage API を並行に呼び、codex の Service を返す。
+// runAppServer は CODEX_HOME を dir にした codex app-server に requests を送り、全ての応答が届くまでの stdout を返す。
+// app-server は stdin が閉じると応答を待たずに終わるので、応答が届くまで stdin を開けておく
+func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "codex", "app-server")
+	cmd.Env = append(os.Environ(), "CODEX_HOME="+dir)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	if _, err := stdin.Write(requests); err != nil {
+		_ = cmd.Wait()
+		return nil, err
+	}
+
+	var out []byte
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(nil, 1<<20)
+	for answered := 0; answered < responses && scanner.Scan(); {
+		var m struct {
+			ID     *int   `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &m) == nil && m.ID != nil && m.Method == "" {
+			answered++
+		}
+		out = append(append(out, scanner.Bytes()...), '\n')
+	}
+	stdin.Close()
+	return out, cmd.Wait()
+}
+
+// Fetch は dir ごとに codex app-server を並行に動かし、codex の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
 		return report.Service{Name: "codex", Error: "no signed-in codex home found; add one with --codex-dir"}
@@ -76,134 +132,114 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	return report.Service{Name: "codex", Accounts: accounts}
 }
 
-type authFile struct {
-	Tokens *struct {
-		AccessToken string `json:"access_token"`
-		AccountID   string `json:"account_id"`
-		IDToken     string `json:"id_token"`
-	} `json:"tokens"`
-}
-
 type usageWindow struct {
-	UsedPercent        *float64 `json:"used_percent"`
-	LimitWindowSeconds float64  `json:"limit_window_seconds"`
-	ResetAt            float64  `json:"reset_at"`
+	UsedPercent        *float64 `json:"usedPercent"`
+	WindowDurationMins float64  `json:"windowDurationMins"`
+	ResetsAt           float64  `json:"resetsAt"`
 }
 
-type usageResponse struct {
-	PlanType  string `json:"plan_type"`
-	RateLimit *struct {
-		PrimaryWindow   *usageWindow `json:"primary_window"`
-		SecondaryWindow *usageWindow `json:"secondary_window"`
-	} `json:"rate_limit"`
-	SpendControl *struct {
-		IndividualLimit *struct {
-			RemainingPercent *float64 `json:"remaining_percent"`
-			ResetAt          float64  `json:"reset_at"`
-		} `json:"individual_limit"`
-	} `json:"spend_control"`
+type rateLimits struct {
+	Primary         *usageWindow `json:"primary"`
+	Secondary       *usageWindow `json:"secondary"`
+	IndividualLimit *struct {
+		RemainingPercent *float64 `json:"remainingPercent"`
+		ResetsAt         float64  `json:"resetsAt"`
+	} `json:"individualLimit"`
 }
 
-// account は 1 つの dir の token で usage API を呼び、枠か、表示する失敗の文を返す。
-// token は読むだけで、更新も書き戻しもしない。Orca と同じく、401 で期限切れとみなす。
-// 1. ChatGPT の token を読めなければ、ログインしていないとして返す
-// 2. 届かなければ通信の失敗として返す
-// 3. 401 は token の期限切れか取り消しとして返す
-// 4. それ以外の失敗の応答は HTTP の status を返す
-// 5. 成功の応答から plan と 5h・weekly の枠を読み、どちらも無ければ月の上限を読む
+type response struct {
+	ID     int `json:"id"`
+	Result *struct {
+		Account *struct {
+			Type     string `json:"type"`
+			Email    string `json:"email"`
+			PlanType string `json:"planType"`
+		} `json:"account"`
+		RateLimits *rateLimits `json:"rateLimits"`
+	} `json:"result"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// account は 1 つの dir の codex app-server に account と rate limit を聞き、枠か、表示する失敗の文を返す。
+// 1. account と rate limit の応答が無ければ、app-server の失敗として返す
+// 2. account を読めないか、ChatGPT でログインしていなければ、その理由を返す
+// 3. rate limit の応答がエラーなら、401 は期限切れとして、それ以外は app-server の文の 1 行目を返す
+// 4. 成功の応答から plan と 5h・weekly の枠を読み、どちらも無ければ月の上限を読む
 func (p Provider) account(ctx context.Context, dir string) report.Account {
 	account := report.Account{Name: dir}
 
-	// Step 1: ChatGPT の token を読めなければ、ログインしていないとして返す
-	tokens, err := readTokens(dir)
-	if err != nil {
-		account.Error = err.Error()
+	// Step 1: account と rate limit の応答が無ければ、app-server の失敗として返す
+	out, err := p.run(ctx, dir, requests)
+	var read, limits *response
+	for line := range bytes.Lines(out) {
+		var r response
+		if json.Unmarshal(line, &r) != nil {
+			continue
+		}
+		switch r.ID {
+		case 2:
+			read = &r
+		case 3:
+			limits = &r
+		}
+	}
+	if read == nil || limits == nil {
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			account.Error = "codex not found in PATH"
+		case err != nil:
+			account.Error = fmt.Sprintf("codex app-server did not answer: %v", err)
+		default:
+			account.Error = "codex app-server did not answer"
+		}
 		return account
 	}
-	if email := idTokenEmail(tokens.IDToken); email != "" {
-		account.Name = email
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
-	if err != nil {
-		account.Error = err.Error()
-		return account
-	}
-	req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
-	req.Header.Set("User-Agent", "codex-cli")
-	req.Header.Set("OpenAI-Beta", "codex-1")
-	req.Header.Set("originator", "Codex Desktop")
-	if tokens.AccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", tokens.AccountID)
-	}
-	res, err := client.Do(req)
 
-	// Step 2: 届かなければ通信の失敗として返す
-	if err != nil {
-		account.Error = fmt.Sprintf("could not reach chatgpt.com: %v", err)
-		return account
-	}
-	defer res.Body.Close()
-
+	// Step 2: account を読めないか、ChatGPT でログインしていなければ、その理由を返す
 	switch {
-	// Step 3: 401 は token の期限切れか取り消しとして返す
-	case res.StatusCode == http.StatusUnauthorized:
-		account.Error = "ChatGPT token expired or revoked (HTTP 401); run codex with this home to sign in again"
+	case read.Error != nil:
+		first, _, _ := strings.Cut(read.Error.Message, "\n")
+		account.Error = "codex could not read the account: " + first
 		return account
-	// Step 4: それ以外の失敗の応答は HTTP の status を返す
-	case res.StatusCode != http.StatusOK:
-		account.Error = fmt.Sprintf("chatgpt.com answered HTTP %d", res.StatusCode)
+	case read.Result == nil || read.Result.Account == nil:
+		account.Error = "not signed in; run codex login with this home"
+		return account
+	case read.Result.Account.Type != "chatgpt":
+		account.Error = fmt.Sprintf("signed in with %s, not ChatGPT; only ChatGPT sign-ins have usage limits", read.Result.Account.Type)
+		return account
+	}
+	if read.Result.Account.Email != "" {
+		account.Name = read.Result.Account.Email
+	}
+	account.Plan = read.Result.Account.PlanType
+
+	// Step 3: rate limit の応答がエラーなら、401 は期限切れとして、それ以外は app-server の文の 1 行目を返す
+	if limits.Error != nil || limits.Result == nil || limits.Result.RateLimits == nil {
+		account.Error = "unexpected answer from codex app-server: no rate limits"
+		if limits.Error != nil {
+			account.Error = rateLimitsError(limits.Error.Message)
+		}
 		return account
 	}
 
-	// Step 5: 成功の応答から plan と 5h・weekly の枠を読み、どちらも無ければ月の上限を読む
-	var body usageResponse
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		account.Error = fmt.Sprintf("unexpected response from chatgpt.com: %v", err)
-		return account
-	}
-	account.Plan = body.PlanType
-	account.Windows = windows(body)
+	// Step 4: 成功の応答から 5h・weekly の枠を読み、どちらも無ければ月の上限を読む
+	account.Windows = windows(*limits.Result.RateLimits)
 	if len(account.Windows) == 0 {
-		account.Error = "unexpected response from chatgpt.com: no usage windows"
+		account.Error = "unexpected answer from codex app-server: no usage windows"
 	}
 	return account
 }
 
-type tokens struct {
-	AccessToken, AccountID, IDToken string
-}
-
-// readTokens は dir の auth.json から ChatGPT の token を読む。API key のログインは access token が無く、usage も無い
-func readTokens(dir string) (tokens, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "auth.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return tokens{}, errors.New("not signed in: no auth.json")
+// rateLimitsError は app-server の rate limit のエラーの文を、表示する 1 行にする。
+// app-server は backend の応答を「401 Unauthorized; content-type=…; body={…」と文に埋めて返すので、401 は文から見分ける
+func rateLimitsError(message string) string {
+	if strings.Contains(message, "401 Unauthorized") {
+		return "ChatGPT sign-in expired or revoked; run codex with this home to sign in again"
 	}
-	if err != nil {
-		return tokens{}, err
-	}
-	var auth authFile
-	if err := json.Unmarshal(b, &auth); err != nil || auth.Tokens == nil || auth.Tokens.AccessToken == "" {
-		return tokens{}, errors.New("no ChatGPT sign-in in auth.json; API key sign-ins have no usage limits")
-	}
-	return tokens{auth.Tokens.AccessToken, auth.Tokens.AccountID, auth.Tokens.IDToken}, nil
-}
-
-// idTokenEmail は id_token の payload の email を返す。表示名にだけ使うので、署名は確かめない
-func idTokenEmail(idToken string) string {
-	parts := strings.Split(idToken, ".")
-	if len(parts) != 3 {
-		return ""
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return ""
-	}
-	var claims struct {
-		Email string `json:"email"`
-	}
-	_ = json.Unmarshal(payload, &claims)
-	return claims.Email
+	first, _, _ := strings.Cut(message, "\n")
+	return "codex could not read rate limits: " + first
 }
 
 // 古い codex は枠の長さが 1 分ずれるので、Orca と同じく 1 分の差は同じ枠とみなす
@@ -218,26 +254,22 @@ func kind(w *usageWindow) string {
 	if w == nil || w.UsedPercent == nil {
 		return ""
 	}
-	minutes := math.Ceil(w.LimitWindowSeconds / 60)
 	switch {
-	case math.Abs(minutes-sessionMinutes) <= toleranceMinutes:
+	case math.Abs(w.WindowDurationMins-sessionMinutes) <= toleranceMinutes:
 		return "5h"
-	case math.Abs(minutes-weeklyMinutes) <= toleranceMinutes:
+	case math.Abs(w.WindowDurationMins-weeklyMinutes) <= toleranceMinutes:
 		return "weekly"
 	default:
 		return "unknown"
 	}
 }
 
-// windows は応答の 2 つの枠を、長さで 5h と weekly に分けて並べる。
+// windows は rate limit の 2 つの枠を、長さで 5h と weekly に分けて並べる。
 // 1. 長さが 5h か weekly に合う枠を、それぞれ最初の 1 つだけ取る
 // 2. どちらでもない長さの枠は、Orca と同じく primary を 5h、secondary を weekly とみなす
 // 3. 5h も weekly も無ければ、workspace の席ごとの月の上限を monthly にする
-func windows(body usageResponse) []report.Window {
-	var primary, secondary *usageWindow
-	if body.RateLimit != nil {
-		primary, secondary = body.RateLimit.PrimaryWindow, body.RateLimit.SecondaryWindow
-	}
+func windows(limits rateLimits) []report.Window {
+	primary, secondary := limits.Primary, limits.Secondary
 
 	// Step 1: 長さが 5h か weekly に合う枠を、それぞれ最初の 1 つだけ取る
 	var session, weekly *usageWindow
@@ -267,14 +299,14 @@ func windows(body usageResponse) []report.Window {
 		w    *usageWindow
 	}{{"5h", session}, {"weekly", weekly}} {
 		if w.w != nil {
-			out = append(out, report.Window{Name: w.name, UsedPercent: clamp(*w.w.UsedPercent), ResetsAt: unix(w.w.ResetAt)})
+			out = append(out, report.Window{Name: w.name, UsedPercent: clamp(*w.w.UsedPercent), ResetsAt: unix(w.w.ResetsAt)})
 		}
 	}
 
 	// Step 3: 5h も weekly も無ければ、workspace の席ごとの月の上限を monthly にする
-	if len(out) == 0 && body.SpendControl != nil && body.SpendControl.IndividualLimit != nil && body.SpendControl.IndividualLimit.RemainingPercent != nil {
-		limit := body.SpendControl.IndividualLimit
-		out = append(out, report.Window{Name: "monthly", UsedPercent: clamp(100 - *limit.RemainingPercent), ResetsAt: unix(limit.ResetAt)})
+	if len(out) == 0 && limits.IndividualLimit != nil && limits.IndividualLimit.RemainingPercent != nil {
+		limit := limits.IndividualLimit
+		out = append(out, report.Window{Name: "monthly", UsedPercent: clamp(100 - *limit.RemainingPercent), ResetsAt: unix(limit.ResetsAt)})
 	}
 	return out
 }

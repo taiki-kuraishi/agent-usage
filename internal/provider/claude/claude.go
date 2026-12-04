@@ -1,50 +1,43 @@
 package claude
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
-// Orca の claude の provider（stablyai/orca の src/main/rate-limits/providers/claude）と同じ endpoint と header にそろえる
-const usageURL = "https://api.anthropic.com/api/oauth/usage"
+// /usage の数値は、stream-json の assistant の行の usage_report にだけ構造のまま載る（json の出力は result の文章だけ）。
+// --watch では 30 秒ごとに動かすので、そのたびに session の記録が増えたり、user の MCP server と hook が起動したりしないようにする
+var usageArgs = []string{"-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`}
 
-var client = &http.Client{Timeout: 10 * time.Second}
-
-// Provider は claude の設定の dir（CLAUDE_CONFIG_DIR）ごとに、OAuth の usage API を呼ぶ。
+// Provider は claude の設定の dir（CLAUDE_CONFIG_DIR）ごとに、Claude Code の /usage で usage を読む。
 type Provider struct {
-	dirs      []string
-	system    string
-	homeState string
-	url       string
+	dirs   []string
+	system string
+	// run は configDir が空なら環境の CLAUDE_CONFIG_DIR のまま、空でなければその dir で claude を動かす
+	run func(ctx context.Context, configDir string, args ...string) ([]byte, error)
 }
 
 // New は system の dir・Orca のアカウント別の dir・extra を探す Provider を返す。
 // 1. system の dir（CLAUDE_CONFIG_DIR か ~/.claude）と Orca の claude-profiles/*/home のうち、ログインの跡があるものを並べる
-// 2. extra は跡が無くても並べ、token が無ければそれを表示する
+// 2. extra は跡が無くても並べ、ログインしていなければそれを表示する
 func New(home string, orcaDataDirs, extra []string) Provider {
-	system, homeState := os.Getenv("CLAUDE_CONFIG_DIR"), ""
+	system := os.Getenv("CLAUDE_CONFIG_DIR")
 	if system == "" {
-		system, homeState = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+		system = filepath.Join(home, ".claude")
 	}
 	system = filepath.Clean(system)
 
@@ -61,13 +54,13 @@ func New(home string, orcaDataDirs, extra []string) Provider {
 		}
 	}
 
-	// Step 2: extra は跡が無くても並べ、token が無ければそれを表示する
+	// Step 2: extra は跡が無くても並べ、ログインしていなければそれを表示する
 	for _, d := range extra {
 		if d = filepath.Clean(d); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
-	return Provider{dirs: dirs, system: system, homeState: homeState, url: usageURL}
+	return Provider{dirs: dirs, system: system, run: runClaude}
 }
 
 // signedIn は dir にログインの跡があるかを返す。macOS では token が Keychain にあって file が無いので、dir があれば跡とみなす
@@ -79,7 +72,26 @@ func signedIn(dir string) bool {
 	return err == nil
 }
 
-// Fetch は dir ごとに usage API を並行に呼び、claude の Service を返す。
+// 環境の API key や token は dir のログインより優先され、どの dir でも同じ認証で /usage を読むことになるので、claude には渡さない
+var authEnv = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+// runClaude は claude を、環境の API key と token を除いて動かし、stdout を返す。
+// system の dir に CLAUDE_CONFIG_DIR を付けると、Claude Code は ~/.claude.json と macOS の Keychain の古い名前を読まなくなるので、system の dir では環境のまま動かす
+func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "claude", args...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(authEnv, name)
+	})
+	if configDir != "" {
+		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+configDir)
+	}
+	return cmd.Output()
+}
+
+// Fetch は dir ごとに claude を並行に動かし、claude の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
 		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; add one with --claude-dir"}
@@ -93,250 +105,146 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	return report.Service{Name: "claude", Accounts: accounts}
 }
 
-type credentials struct {
-	ClaudeAiOauth *struct {
-		AccessToken      string `json:"accessToken"`
-		SubscriptionType string `json:"subscriptionType"`
-		RateLimitTier    string `json:"rateLimitTier"`
-	} `json:"claudeAiOauth"`
+type authStatus struct {
+	LoggedIn         bool   `json:"loggedIn"`
+	Email            string `json:"email"`
+	SubscriptionType string `json:"subscriptionType"`
+	PlanTier         string `json:"planTier"`
 }
 
-type usageWindow struct {
-	Utilization    *float64 `json:"utilization"`
-	UsedPercentage *float64 `json:"used_percentage"`
-	ResetsAt       any      `json:"resets_at"`
+type limit struct {
+	Kind     string   `json:"kind"`
+	Percent  *float64 `json:"percent"`
+	ResetsAt string   `json:"resets_at"`
+	Scope    *struct {
+		Model *struct {
+			DisplayName string `json:"display_name"`
+		} `json:"model"`
+	} `json:"scope"`
 }
 
-type usageResponse struct {
-	FiveHour      *usageWindow `json:"five_hour"`
-	SevenDay      *usageWindow `json:"seven_day"`
-	FableWeekly   *usageWindow `json:"fable_weekly"`
-	FableSevenDay *usageWindow `json:"fable_seven_day"`
-	SevenDayFable *usageWindow `json:"seven_day_fable"`
-	Limits        []struct {
-		Kind     string   `json:"kind"`
-		Percent  *float64 `json:"percent"`
-		ResetsAt any      `json:"resets_at"`
-		Scope    *struct {
-			Model *struct {
-				DisplayName string `json:"display_name"`
-			} `json:"model"`
-		} `json:"scope"`
-	} `json:"limits"`
+type streamLine struct {
+	UsageReport *struct {
+		RateLimits *struct {
+			Limits []limit `json:"limits"`
+		} `json:"rate_limits"`
+	} `json:"usage_report"`
 }
 
-// account は 1 つの dir の token で usage API を呼び、枠か、表示する失敗の文を返す。
-// token は読むだけで、更新も書き戻しもしない。Orca と同じく、期限の時刻では判断せず、401 で期限切れとみなす。
-// 1. token を読めなければ、ログインしていないとして返す
-// 2. 届かなければ通信の失敗として返す
-// 3. 401 は token の期限切れか取り消しとして返す
-// 4. それ以外の失敗は、応答の error.message か HTTP の status を返す
-// 5. 成功の応答から 5h・weekly・fable weekly の枠を読む
+// account は 1 つの dir で claude auth status と /usage を動かし、枠か、表示する失敗の文を返す。
+// 1. auth status の JSON を読めなければ、その理由を返す（ログインしていないときも JSON を出して 1 で終わる）
+// 2. ログインしていなければ、/usage を動かさずに返す
+// 3. /usage の出力に usage_report の行が無ければ、読めないとして返す
+// 4. usage_report の知っている枠を並べ、1 つも無ければ読めないとして返す
 func (p Provider) account(ctx context.Context, dir string) report.Account {
-	account := report.Account{Name: p.displayName(dir)}
+	account := report.Account{Name: dir}
+	configDir := dir
+	if dir == p.system {
+		configDir = ""
+	}
 
-	// Step 1: token を読めなければ、ログインしていないとして返す
-	creds, err := p.readCredentials(dir)
-	if err != nil {
-		account.Error = err.Error()
+	// Step 1: auth status の JSON を読めなければ、その理由を返す
+	out, err := p.run(ctx, configDir, "auth", "status", "--json")
+	var status authStatus
+	if json.Unmarshal(out, &status) != nil {
+		account.Error = failure("claude auth status", err)
 		return account
 	}
-	oauth := creds.ClaudeAiOauth
-	account.Plan = plan(oauth.SubscriptionType, oauth.RateLimitTier)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
-	if err != nil {
-		account.Error = err.Error()
+
+	// Step 2: ログインしていなければ、/usage を動かさずに返す
+	if !status.LoggedIn {
+		account.Error = "not signed in; run claude with this config dir to sign in"
 		return account
 	}
-	req.Header.Set("Authorization", "Bearer "+oauth.AccessToken)
-	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
-	req.Header.Set("User-Agent", "claude-code/2.1.0")
-	res, err := client.Do(req)
-
-	// Step 2: 届かなければ通信の失敗として返す
-	if err != nil {
-		account.Error = fmt.Sprintf("could not reach api.anthropic.com: %v", err)
-		return account
+	if status.Email != "" {
+		account.Name = status.Email
 	}
-	defer res.Body.Close()
+	account.Plan = plan(status.SubscriptionType, status.PlanTier)
 
-	switch {
-	// Step 3: 401 は token の期限切れか取り消しとして返す
-	case res.StatusCode == http.StatusUnauthorized:
-		account.Error = "OAuth token expired or revoked; run claude with this config dir to sign in again"
-		return account
-	// Step 4: それ以外の失敗は、応答の error.message か HTTP の status を返す
-	case res.StatusCode != http.StatusOK:
-		var body struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
+	// Step 3: /usage の出力に usage_report の行が無ければ、読めないとして返す
+	out, err = p.run(ctx, configDir, usageArgs...)
+	var limits []limit
+	for line := range bytes.Lines(out) {
+		var l streamLine
+		if json.Unmarshal(line, &l) == nil && l.UsageReport != nil && l.UsageReport.RateLimits != nil {
+			limits = l.UsageReport.RateLimits.Limits
+			break
 		}
-		account.Error = fmt.Sprintf("api.anthropic.com answered HTTP %d", res.StatusCode)
-		if json.NewDecoder(res.Body).Decode(&body) == nil && body.Error.Message != "" {
-			account.Error += ": " + body.Error.Message
+	}
+	if limits == nil {
+		account.Error = "claude /usage showed no plan usage; sign in again with this config dir or update claude"
+		if err != nil {
+			account.Error = failure("claude /usage", err)
 		}
 		return account
 	}
 
-	// Step 5: 成功の応答から 5h・weekly・fable weekly の枠を読む
-	var body usageResponse
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		account.Error = fmt.Sprintf("unexpected response from api.anthropic.com: %v", err)
-		return account
-	}
-	account.Windows = windows(body)
+	// Step 4: usage_report の知っている枠を並べ、1 つも無ければ読めないとして返す
+	account.Windows = windows(limits)
 	if len(account.Windows) == 0 {
-		account.Error = "unexpected response from api.anthropic.com: no usage windows"
+		account.Error = "unexpected output from claude /usage: no known usage windows"
 	}
 	return account
 }
 
-// readCredentials は dir の OAuth の token を、macOS では Keychain から、Keychain に無いかそれ以外の OS では .credentials.json から読む。
-func (p Provider) readCredentials(dir string) (credentials, error) {
-	// 付けない古い名前は既定の dir のログインなので、CLAUDE_CONFIG_DIR で別の dir を指したときは引かない（別のアカウントの token を読まないため）
-	raw := readKeychain(dir, dir == p.system && p.homeState != "")
-	if raw == nil {
-		b, err := os.ReadFile(filepath.Join(dir, ".credentials.json"))
-		if errors.Is(err, fs.ErrNotExist) {
-			return credentials{}, errors.New("not signed in: no OAuth token found")
-		}
-		if err != nil {
-			return credentials{}, err
-		}
-		raw = b
+// failure は claude を動かせなかったか、出力を読めなかった理由の文を返す。
+// 1. claude が PATH に無ければ、そう返す
+// 2. 0 で終わったのに出力を読めなければ、出力が想定と違うとして返す
+// 3. それ以外は、終了の状態と stderr の 1 行目を返す
+func failure(command string, err error) string {
+	// Step 1: claude が PATH に無ければ、そう返す
+	if errors.Is(err, exec.ErrNotFound) {
+		return "claude not found in PATH"
 	}
-	var creds credentials
-	if err := json.Unmarshal(raw, &creds); err != nil || creds.ClaudeAiOauth == nil || creds.ClaudeAiOauth.AccessToken == "" {
-		return credentials{}, errors.New("not signed in: no OAuth token in the stored credentials")
+
+	// Step 2: 0 で終わったのに出力を読めなければ、出力が想定と違うとして返す
+	if err == nil {
+		return "unexpected output from " + command
 	}
-	return creds, nil
+
+	// Step 3: それ以外は、終了の状態と stderr の 1 行目を返す
+	message := fmt.Sprintf("%s failed: %v", command, err)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if first, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n"); first != "" {
+			message += ": " + first
+		}
+	}
+	return message
 }
 
-var keychainUser = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+var multiplier = regexp.MustCompile(`^[a-z]+_\d+x$`)
 
-// readKeychain は macOS の Keychain から dir の token を読む（Orca の src/main/claude-accounts/runtime-auth/keychain.ts と同じ名前で引く）。
-// Claude Code 2.1 以降は、dir の sha256 の先頭 8 文字を service の名前に付ける。legacy なら、付けない古い名前も引く。
-// shortcut: Orca が引く symlink の実体の path の名前は引かない。symlink の dir で token が見つからないと言われたら足す
-func readKeychain(dir string, legacy bool) []byte {
-	if runtime.GOOS != "darwin" {
-		return nil
-	}
-	user := os.Getenv("USER")
-	if !keychainUser.MatchString(user) {
-		user = "claude-code-user"
-	}
-	sum := sha256.Sum256([]byte(norm.NFC.String(dir)))
-	services := []string{"Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]}
-	if legacy {
-		services = append(services, "Claude Code-credentials")
-	}
-	for _, service := range services {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		out, err := exec.CommandContext(ctx, "security", "find-generic-password", "-a", user, "-s", service, "-w").Output()
-		cancel()
-		if err == nil {
-			return out
-		}
-	}
-	return nil
-}
-
-// displayName は Claude Code が書いた .claude.json の email を返し、無ければ dir を返す。
-// CLAUDE_CONFIG_DIR が無いとき、Claude Code は system の .claude.json を dir ではなく home に書くので、そちらも見る。
-func (p Provider) displayName(dir string) string {
-	files := []string{filepath.Join(dir, ".claude.json")}
-	if dir == p.system && p.homeState != "" {
-		files = append(files, p.homeState)
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		var config struct {
-			OAuthAccount struct {
-				EmailAddress string `json:"emailAddress"`
-			} `json:"oauthAccount"`
-		}
-		if json.Unmarshal(b, &config) == nil && config.OAuthAccount.EmailAddress != "" {
-			return config.OAuthAccount.EmailAddress
-		}
-	}
-	return dir
-}
-
-var maxTier = regexp.MustCompile(`(?i)(?:^|_)max_(\d+x)$`)
-
-// plan は Orca と同じく、max の倍率だけを rateLimitTier で補う（team の tier は plan を表さない）。
+// plan は subscriptionType を返し、planTier が倍率付き（max_5x など）ならそちらを返す。倍率の無い planTier（other・max_other）は plan を表さない
 func plan(subscription, tier string) string {
-	if m := maxTier.FindStringSubmatch(tier); strings.EqualFold(subscription, "max") && m != nil {
-		return "max_" + strings.ToLower(m[1])
+	if multiplier.MatchString(tier) {
+		return tier
 	}
 	return subscription
 }
 
-// windows は usage の応答から 5h・weekly・fable weekly の枠を並べる。
-// fable は Orca と同じく limits の weekly_scoped を先に見て、無ければ fable_weekly・fable_seven_day・seven_day_fable の順に見る。
-func windows(body usageResponse) []report.Window {
+// windows は usage_report の枠のうち、session・weekly_all・model ごとの weekly_scoped だけを 5h・weekly・<model> weekly として並べる。
+func windows(limits []limit) []report.Window {
 	var out []report.Window
-	add := func(name string, percent *float64, resetsAt any) {
-		out = append(out, report.Window{Name: name, UsedPercent: min(100, max(0, *percent)), ResetsAt: resetTime(resetsAt)})
-	}
-	percent := func(w *usageWindow) *float64 {
+	for _, l := range limits {
+		var name string
 		switch {
-		case w == nil:
-			return nil
-		case w.Utilization != nil:
-			return w.Utilization
+		case l.Percent == nil:
+			continue
+		case l.Kind == "session":
+			name = "5h"
+		case l.Kind == "weekly_all":
+			name = "weekly"
+		case l.Kind == "weekly_scoped" && l.Scope != nil && l.Scope.Model != nil && l.Scope.Model.DisplayName != "":
+			name = strings.ToLower(l.Scope.Model.DisplayName) + " weekly"
 		default:
-			return w.UsedPercentage
+			continue
 		}
-	}
-	for _, w := range []struct {
-		name string
-		w    *usageWindow
-	}{{"5h", body.FiveHour}, {"weekly", body.SevenDay}} {
-		if p := percent(w.w); p != nil {
-			add(w.name, p, w.w.ResetsAt)
+		w := report.Window{Name: name, UsedPercent: min(100, max(0, *l.Percent))}
+		if t, err := time.Parse(time.RFC3339Nano, l.ResetsAt); err == nil {
+			w.ResetsAt = &t
 		}
-	}
-	for _, l := range body.Limits {
-		if l.Kind == "weekly_scoped" && l.Percent != nil && l.Scope != nil && l.Scope.Model != nil && strings.EqualFold(strings.TrimSpace(l.Scope.Model.DisplayName), "fable") {
-			add("fable weekly", l.Percent, l.ResetsAt)
-			return out
-		}
-	}
-	for _, w := range []*usageWindow{body.FableWeekly, body.FableSevenDay, body.SevenDayFable} {
-		if p := percent(w); p != nil {
-			add("fable weekly", p, w.ResetsAt)
-			break
-		}
+		out = append(out, w)
 	}
 	return out
-}
-
-// resetTime は resets_at を時刻にする。Orca と同じく、文字列の日時と、秒かミリ秒の数（1e10 より大きければミリ秒）を受ける
-func resetTime(v any) *time.Time {
-	var t time.Time
-	switch v := v.(type) {
-	case float64:
-		t = epoch(v)
-	case string:
-		if n, err := strconv.ParseFloat(v, 64); err == nil {
-			t = epoch(n)
-		} else if t, err = time.Parse(time.RFC3339Nano, v); err != nil {
-			return nil
-		}
-	default:
-		return nil
-	}
-	return &t
-}
-
-func epoch(n float64) time.Time {
-	if n > 1e10 {
-		return time.UnixMilli(int64(n))
-	}
-	return time.Unix(int64(n), 0)
 }
