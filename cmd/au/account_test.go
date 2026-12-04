@@ -113,7 +113,7 @@ func TestAccountAdd(t *testing.T) {
 		_, err := runAccount(t, "key-new", "add", "opencode-go", "work")
 
 		// Assert
-		if got, want := err.Error(), path+" is not a valid account list; fix or delete it"; got != want {
+		if got, want := err.Error(), "the account list in "+path+" is not valid; fix or delete it"; got != want {
 			t.Errorf("error = %q, want %q", got, want)
 		}
 	})

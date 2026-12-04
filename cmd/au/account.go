@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/signal"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func newAccountAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "add opencode-go <NAME>",
 		Short: "Register an account, replacing the one with the same name",
-		Long: "Registers an account under NAME, replacing the one with the same name.\n" +
+		Long: "Registers an account under NAME (lowercased), replacing the one with the same name.\n" +
 			"opencode-go asks for the API key without echo on a terminal, and reads it from stdin otherwise.\n" +
 			"When " + opencodego.KeyEnvPrefix + "<NAME> is also set, au uses the environment variable instead of the saved key.",
 		Args:              cobra.ExactArgs(2),
@@ -108,8 +109,9 @@ func newAccountListCmd() *cobra.Command {
 }
 
 // newAccountRemoveCmd は登録したアカウントを消す au account remove を返す。
-// 1. 登録されていない名前なら、そう返す
-// 2. アカウントを消し、provider のアカウントが無くなれば provider ごと消して保存する
+// 1. provider と名前を確かめ、名前は小文字にする
+// 2. 登録されていない名前なら、そう返す
+// 3. アカウントを消し、provider のアカウントが無くなれば provider ごと消して保存する
 func newAccountRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "remove <PROVIDER> <NAME>",
@@ -117,7 +119,11 @@ func newAccountRemoveCmd() *cobra.Command {
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeAccountProvider,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Step 1: provider と名前を確かめ、名前は小文字にする
 			provider, name := args[0], strings.ToLower(args[1])
+			if err := checkAccount(provider, name); err != nil {
+				return err
+			}
 			path, err := configPath()
 			if err != nil {
 				return err
@@ -127,12 +133,12 @@ func newAccountRemoveCmd() *cobra.Command {
 				return err
 			}
 
-			// Step 1: 登録されていない名前なら、そう返す
+			// Step 2: 登録されていない名前なら、そう返す
 			if _, ok := c[provider][name]; !ok {
 				return fmt.Errorf("no %s account named %s in %s", provider, name, path)
 			}
 
-			// Step 2: アカウントを消し、provider のアカウントが無くなれば provider ごと消して保存する
+			// Step 3: アカウントを消し、provider のアカウントが無くなれば provider ごと消して保存する
 			delete(c[provider], name)
 			if len(c[provider]) == 0 {
 				delete(c, provider)
@@ -176,7 +182,7 @@ func readKey(cmd *cobra.Command) (string, error) {
 	if f, ok := in.(*os.File); ok && term.IsTerminal(f.Fd()) {
 		// Step 1: stdin が terminal なら、prompt を stderr に出して echo せずに読む
 		fmt.Fprint(cmd.ErrOrStderr(), "OpenCode Go API key: ")
-		b, err = term.ReadPassword(f.Fd())
+		b, err = readPassword(f.Fd())
 		fmt.Fprintln(cmd.ErrOrStderr())
 	} else {
 		// Step 2: それ以外は stdin を最後まで読む
@@ -195,6 +201,26 @@ func readKey(cmd *cobra.Command) (string, error) {
 		return "", errors.New("the API key must be one line without spaces")
 	}
 	return key, nil
+}
+
+// readPassword は terminal から echo せずに 1 行読む。
+// Ctrl-C で終わると term.ReadPassword の defer が走らず echo が切れたまま残るので、signal を受けたら端末を戻してから終わる
+func readPassword(fd uintptr) ([]byte, error) {
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
+	}
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer close(interrupt)
+	defer signal.Stop(interrupt)
+	go func() {
+		if _, ok := <-interrupt; ok {
+			_ = term.Restore(fd, state)
+			os.Exit(130)
+		}
+	}()
+	return term.ReadPassword(fd)
 }
 
 // opencodeKeys は登録した key と環境変数の key を、名前の順に返す。

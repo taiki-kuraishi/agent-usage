@@ -49,7 +49,7 @@ func loadConfig(path string) (config, error) {
 	var c config
 	if json.Unmarshal(b, &c) != nil {
 		// json の文には file の中身の文字が入り得るので、key を出さないよう捨てる
-		return nil, fmt.Errorf("%s is not a valid account list; fix or delete it", path)
+		return nil, fmt.Errorf("the account list in %s is not valid; fix or delete it", path)
 	}
 	if c == nil {
 		c = config{}
