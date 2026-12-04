@@ -1,0 +1,19 @@
+[lint]
+description = "Lint Go, the Git hooks and the pinned GitHub Actions"
+depends = ["lint:go", "lint:go-mod", "lint:lefthook", "lint:actions"]
+
+["lint:go"]
+description = "Lint and check formatting of Go files"
+run = "golangci-lint run"
+
+["lint:go-mod"]
+description = "Check that go.mod and go.sum are tidy"
+run = "go mod tidy -diff"
+
+["lint:lefthook"]
+description = "Validate the lefthook configuration"
+run = "lefthook validate"
+
+["lint:actions"]
+description = "Check that actions.lock matches the workflows (no token needed)"
+run = "gh-actions-lock --verify-local"

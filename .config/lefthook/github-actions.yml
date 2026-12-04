@@ -1,0 +1,5 @@
+pre-commit:
+  jobs:
+    - name: lint-actions-lock
+      glob: ".github/**"
+      run: gh-actions-lock --verify-local

@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Go checks
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v5.5.0
+        with:
+          install_args: --locked go golangci-lint lefthook github:github/gh-actions-lock
+      - run: gh-actions-lock --verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: lefthook validate
+      - run: go mod tidy -diff
+      - run: golangci-lint run
+      - run: go test ./...

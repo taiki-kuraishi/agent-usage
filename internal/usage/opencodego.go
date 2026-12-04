@@ -1,0 +1,125 @@
+package usage
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// docs（https://opencode.ai/docs/console/go#usage）に載っている path。opencode-go-usage の zen/go/v1/usage は docs に無い
+const openCodeGoURL = "https://opencode.ai/inference/go/v1/usage"
+
+// KeyEnvPrefix は OpenCode Go の key を渡す環境変数の名前の前置き。後ろの部分が key の名前になる。
+const KeyEnvPrefix = "OPENCODE_GO_API_KEY_"
+
+var openCodeGoClient = &http.Client{Timeout: 10 * time.Second}
+
+// Key は名前を付けた OpenCode Go の API key。
+type Key struct {
+	Name  string
+	Value string
+}
+
+// KeysFromEnv は KEY=VALUE の並びから OpenCode Go の key を名前の順に取り出す。
+func KeysFromEnv(environ []string) []Key {
+	var keys []Key
+	for _, kv := range environ {
+		name, value, _ := strings.Cut(kv, "=")
+		name, ok := strings.CutPrefix(name, KeyEnvPrefix)
+		if !ok || name == "" || value == "" {
+			continue
+		}
+		keys = append(keys, Key{Name: strings.ToLower(name), Value: value})
+	}
+	slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.Name, b.Name) })
+	return keys
+}
+
+// openCodeGo は key ごとに usage API を並行に呼び、opencode-go の Service を返す。
+func openCodeGo(ctx context.Context, url string, keys []Key) Service {
+	if len(keys) == 0 {
+		return Service{Name: "opencode-go", Error: "no API key: set " + KeyEnvPrefix + "<NAME>"}
+	}
+	accounts := make([]Account, len(keys))
+	var wg sync.WaitGroup
+	for i, key := range keys {
+		wg.Go(func() { accounts[i] = openCodeGoAccount(ctx, url, key) })
+	}
+	wg.Wait()
+	return Service{Name: "opencode-go", Accounts: accounts}
+}
+
+type openCodeGoWindow struct {
+	Percent  *float64  `json:"percent"`
+	ResetsAt time.Time `json:"resetsAt"`
+}
+
+// openCodeGoAccount は 1 つの key で usage API を呼び、3 つの枠か、表示する失敗の文を返す。
+// key は Authorization header にだけ載せ、失敗の文には入れない。
+// 1. opencode.ai に届かなければ、通信の失敗として返す
+// 2. 401 は key が無効として返す
+// 3. 403 は Go の契約が無いとして返す
+// 4. それ以外の失敗の応答は HTTP の status を返す
+// 5. 成功の応答は 3 つの枠を読み取る
+func openCodeGoAccount(ctx context.Context, url string, key Key) Account {
+	account := Account{Name: key.Name}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		account.Error = err.Error()
+		return account
+	}
+	req.Header.Set("Authorization", "Bearer "+key.Value)
+	res, err := openCodeGoClient.Do(req)
+
+	// Step 1: opencode.ai に届かなければ、通信の失敗として返す
+	if err != nil {
+		account.Error = fmt.Sprintf("could not reach opencode.ai: %v", err)
+		return account
+	}
+	defer res.Body.Close()
+
+	switch {
+	// Step 2: 401 は key が無効として返す
+	case res.StatusCode == http.StatusUnauthorized:
+		account.Error = "invalid or expired API key (HTTP 401)"
+		return account
+	// Step 3: 403 は Go の契約が無いとして返す
+	case res.StatusCode == http.StatusForbidden:
+		account.Error = "no OpenCode Go subscription for this key (HTTP 403)"
+		return account
+	// Step 4: それ以外の失敗の応答は HTTP の status を返す
+	case res.StatusCode != http.StatusOK:
+		account.Error = fmt.Sprintf("opencode.ai answered HTTP %d", res.StatusCode)
+		return account
+	}
+
+	// Step 5: 成功の応答は 3 つの枠を読み取る
+	var body struct {
+		Usage struct {
+			Rolling *openCodeGoWindow `json:"rolling"`
+			Weekly  *openCodeGoWindow `json:"weekly"`
+			Monthly *openCodeGoWindow `json:"monthly"`
+		} `json:"usage"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		account.Error = fmt.Sprintf("unexpected response from opencode.ai: %v", err)
+		return account
+	}
+	for _, w := range []struct {
+		name string
+		w    *openCodeGoWindow
+	}{{"5h", body.Usage.Rolling}, {"weekly", body.Usage.Weekly}, {"monthly", body.Usage.Monthly}} {
+		if w.w == nil || w.w.Percent == nil {
+			account.Windows = nil
+			account.Error = "unexpected response from opencode.ai: no " + w.name + " usage"
+			return account
+		}
+		account.Windows = append(account.Windows, Window{Name: w.name, UsedPercent: *w.w.Percent, ResetsAt: &w.w.ResetsAt})
+	}
+	return account
+}
