@@ -9,7 +9,7 @@ import (
 	"charm.land/bubbles/v2/progress"
 	"charm.land/lipgloss/v2"
 
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
+	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
 const (
@@ -26,7 +26,7 @@ var (
 )
 
 // Render は Report をサービスごとの枠に入れ、枠ごとの bar と使用率・リセットまでの時間を並べた文字列にする。
-func Render(r usage.Report) string {
+func Render(r report.Report) string {
 	labelWidth := 0
 	for _, s := range r.Services {
 		for _, a := range s.Accounts {
@@ -48,7 +48,7 @@ func Render(r usage.Report) string {
 	return lipgloss.JoinVertical(lipgloss.Left, boxes...) + "\n" + mutedStyle.Render("checked at "+r.CheckedAt.Format("15:04:05"))
 }
 
-func service(s usage.Service, labelWidth int, now time.Time) string {
+func service(s report.Service, labelWidth int, now time.Time) string {
 	lines := []string{titleStyle.Render(s.Name)}
 	if s.Error != "" {
 		lines = append(lines, errorText(s.Error, 0))
@@ -57,9 +57,6 @@ func service(s usage.Service, labelWidth int, now time.Time) string {
 		head := nameStyle.Render(a.Name)
 		if a.Plan != "" {
 			head += mutedStyle.Render(" · " + a.Plan)
-		}
-		if a.Current {
-			head += mutedStyle.Render(" · current")
 		}
 		lines = append(lines, head)
 		if a.Error != "" {

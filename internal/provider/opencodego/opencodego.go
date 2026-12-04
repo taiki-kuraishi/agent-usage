@@ -1,4 +1,4 @@
-package usage
+package opencodego
 
 import (
 	"context"
@@ -9,15 +9,17 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
 // docs（https://opencode.ai/docs/console/go#usage）に載っている path。opencode-go-usage の zen/go/v1/usage は docs に無い
-const openCodeGoURL = "https://opencode.ai/inference/go/v1/usage"
+const usageURL = "https://opencode.ai/inference/go/v1/usage"
 
 // KeyEnvPrefix は OpenCode Go の key を渡す環境変数の名前の前置き。後ろの部分が key の名前になる。
 const KeyEnvPrefix = "OPENCODE_GO_API_KEY_"
 
-var openCodeGoClient = &http.Client{Timeout: 10 * time.Second}
+var client = &http.Client{Timeout: 10 * time.Second}
 
 // Key は名前を付けた OpenCode Go の API key。
 type Key struct {
@@ -44,41 +46,53 @@ func KeysFromEnv(environ []string) []Key {
 	return keys
 }
 
-// openCodeGo は key ごとに usage API を並行に呼び、opencode-go の Service を返す。
-func openCodeGo(ctx context.Context, url string, keys []Key) Service {
-	if len(keys) == 0 {
-		return Service{Name: "opencode-go", Error: "no API key: set " + KeyEnvPrefix + "<NAME>"}
-	}
-	accounts := make([]Account, len(keys))
-	var wg sync.WaitGroup
-	for i, key := range keys {
-		wg.Go(func() { accounts[i] = openCodeGoAccount(ctx, url, key) })
-	}
-	wg.Wait()
-	return Service{Name: "opencode-go", Accounts: accounts}
+// Provider は OpenCode Go の key ごとに usage API を呼ぶ。
+type Provider struct {
+	keys []Key
+	url  string
 }
 
-type openCodeGoWindow struct {
+// New は keys の usage を公式の usage API で取る Provider を返す。
+func New(keys []Key) Provider {
+	return Provider{keys: keys, url: usageURL}
+}
+
+// Fetch は key ごとに usage API を並行に呼び、opencode-go の Service を返す。
+func (p Provider) Fetch(ctx context.Context) report.Service {
+	keys, url := p.keys, p.url
+	if len(keys) == 0 {
+		return report.Service{Name: "opencode-go", Error: "no API key: set " + KeyEnvPrefix + "<NAME>"}
+	}
+	accounts := make([]report.Account, len(keys))
+	var wg sync.WaitGroup
+	for i, key := range keys {
+		wg.Go(func() { accounts[i] = account(ctx, url, key) })
+	}
+	wg.Wait()
+	return report.Service{Name: "opencode-go", Accounts: accounts}
+}
+
+type usageWindow struct {
 	Percent  *float64   `json:"percent"`
 	ResetsAt *time.Time `json:"resetsAt"`
 }
 
-// openCodeGoAccount は 1 つの key で usage API を呼び、3 つの枠か、表示する失敗の文を返す。
+// account は 1 つの key で usage API を呼び、3 つの枠か、表示する失敗の文を返す。
 // key は Authorization header にだけ載せ、失敗の文には入れない。
 // 1. opencode.ai に届かなければ、通信の失敗として返す
 // 2. 401 は key が無効として返す
 // 3. 403 は Go の契約が無いとして返す
 // 4. それ以外の失敗の応答は HTTP の status を返す
 // 5. 成功の応答は 3 つの枠を読み取る
-func openCodeGoAccount(ctx context.Context, url string, key Key) Account {
-	account := Account{Name: key.Name}
+func account(ctx context.Context, url string, key Key) report.Account {
+	account := report.Account{Name: key.Name}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		account.Error = err.Error()
 		return account
 	}
 	req.Header.Set("Authorization", "Bearer "+key.Value)
-	res, err := openCodeGoClient.Do(req)
+	res, err := client.Do(req)
 
 	// Step 1: opencode.ai に届かなければ、通信の失敗として返す
 	if err != nil {
@@ -105,9 +119,9 @@ func openCodeGoAccount(ctx context.Context, url string, key Key) Account {
 	// Step 5: 成功の応答は 3 つの枠を読み取る
 	var body struct {
 		Usage struct {
-			Rolling *openCodeGoWindow `json:"rolling"`
-			Weekly  *openCodeGoWindow `json:"weekly"`
-			Monthly *openCodeGoWindow `json:"monthly"`
+			Rolling *usageWindow `json:"rolling"`
+			Weekly  *usageWindow `json:"weekly"`
+			Monthly *usageWindow `json:"monthly"`
 		} `json:"usage"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
@@ -116,14 +130,14 @@ func openCodeGoAccount(ctx context.Context, url string, key Key) Account {
 	}
 	for _, w := range []struct {
 		name string
-		w    *openCodeGoWindow
+		w    *usageWindow
 	}{{"5h", body.Usage.Rolling}, {"weekly", body.Usage.Weekly}, {"monthly", body.Usage.Monthly}} {
 		if w.w == nil || w.w.Percent == nil || w.w.ResetsAt == nil {
 			account.Windows = nil
 			account.Error = "unexpected response from opencode.ai: no " + w.name + " usage"
 			return account
 		}
-		account.Windows = append(account.Windows, Window{Name: w.name, UsedPercent: *w.w.Percent, ResetsAt: w.w.ResetsAt})
+		account.Windows = append(account.Windows, report.Window{Name: w.name, UsedPercent: *w.w.Percent, ResetsAt: w.w.ResetsAt})
 	}
 	return account
 }
