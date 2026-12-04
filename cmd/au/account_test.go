@@ -137,15 +137,28 @@ func TestAccountAdd(t *testing.T) {
 		}
 	})
 
-	t.Run("codex の DIR が無ければ、DIR を求める", func(t *testing.T) {
+	t.Run("codex の DIR が空なら、cwd を登録せずに DIR を求める", func(t *testing.T) {
 		// Arrange
 		isolate(t)
 
 		// Act
-		_, err := runAccount(t, "", "add", "codex", "work")
+		_, err := runAccount(t, "", "add", "codex", "work", "")
 
 		// Assert
 		if got, want := err.Error(), "give the config dir of the codex account as DIR"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("opencode-go に DIR を付けると、key を聞くと返す", func(t *testing.T) {
+		// Arrange
+		isolate(t)
+
+		// Act
+		_, err := runAccount(t, "key-work", "add", "opencode-go", "work", t.TempDir())
+
+		// Assert
+		if got, want := err.Error(), "no DIR for opencode-go; au asks for the API key"; got != want {
 			t.Errorf("error = %q, want %q", got, want)
 		}
 	})

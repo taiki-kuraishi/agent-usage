@@ -69,10 +69,14 @@ func newAccountAddCmd() *cobra.Command {
 			}
 
 			// Step 2: claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
-			if hasKey := provider == "opencode-go"; hasKey != (len(args) == 2) {
-				if hasKey {
-					return errors.New("opencode-go takes no DIR; au asks for the API key")
-				}
+			var dir string
+			if len(args) == 3 {
+				dir = args[2]
+			}
+			switch hasKey := provider == "opencode-go"; {
+			case hasKey && dir != "":
+				return errors.New("no DIR for opencode-go; au asks for the API key")
+			case !hasKey && dir == "":
 				return fmt.Errorf("give the config dir of the %s account as DIR", provider)
 			}
 
@@ -87,9 +91,9 @@ func newAccountAddCmd() *cobra.Command {
 			}
 
 			var a account
-			if len(args) == 3 {
+			if dir != "" {
 				// Step 4: claude と codex は DIR を絶対 path にし、dir でなければ止まる
-				if a.Dir, err = filepath.Abs(args[2]); err != nil {
+				if a.Dir, err = filepath.Abs(dir); err != nil {
 					return err
 				}
 				if info, err := os.Stat(a.Dir); err != nil || !info.IsDir() {
