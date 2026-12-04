@@ -133,10 +133,10 @@ func TestProviderFetch(t *testing.T) {
 }
 
 func TestWindows(t *testing.T) {
-	t.Run("長さが 5h と weekly に合わない枠は、primary を 5h、secondary を weekly とみなす", func(t *testing.T) {
+	t.Run("長さの分からない枠は、空いている側（primary は 5h、secondary は weekly）に入れる", func(t *testing.T) {
 		// Arrange
 		var body usageResponse
-		if err := json.Unmarshal([]byte(`{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":3600},"secondary_window":{"used_percent":20,"limit_window_seconds":86400}}}`), &body); err != nil {
+		if err := json.Unmarshal([]byte(`{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000},"secondary_window":{"used_percent":20}}}`), &body); err != nil {
 			t.Fatal(err)
 		}
 

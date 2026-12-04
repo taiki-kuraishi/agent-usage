@@ -32,18 +32,19 @@ var client = &http.Client{Timeout: 10 * time.Second}
 
 // Provider は claude の設定の dir（CLAUDE_CONFIG_DIR）ごとに、OAuth の usage API を呼ぶ。
 type Provider struct {
-	dirs   []string
-	system string
-	url    string
+	dirs      []string
+	system    string
+	homeState string
+	url       string
 }
 
 // New は system の dir・Orca のアカウント別の dir・extra を探す Provider を返す。
 // 1. system の dir（CLAUDE_CONFIG_DIR か ~/.claude）と Orca の claude-profiles/*/home のうち、ログインの跡があるものを並べる
 // 2. extra は跡が無くても並べ、token が無ければそれを表示する
 func New(home string, orcaDataDirs, extra []string) Provider {
-	system := os.Getenv("CLAUDE_CONFIG_DIR")
+	system, homeState := os.Getenv("CLAUDE_CONFIG_DIR"), ""
 	if system == "" {
-		system = filepath.Join(home, ".claude")
+		system, homeState = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 	}
 	system = filepath.Clean(system)
 
@@ -66,7 +67,7 @@ func New(home string, orcaDataDirs, extra []string) Provider {
 			dirs = append(dirs, d)
 		}
 	}
-	return Provider{dirs: dirs, system: system, url: usageURL}
+	return Provider{dirs: dirs, system: system, homeState: homeState, url: usageURL}
 }
 
 // signedIn は dir にログインの跡があるかを返す。macOS では token が Keychain にあって file が無いので、dir があれば跡とみなす
@@ -107,10 +108,12 @@ type usageWindow struct {
 }
 
 type usageResponse struct {
-	FiveHour    *usageWindow `json:"five_hour"`
-	SevenDay    *usageWindow `json:"seven_day"`
-	FableWeekly *usageWindow `json:"fable_weekly"`
-	Limits      []struct {
+	FiveHour      *usageWindow `json:"five_hour"`
+	SevenDay      *usageWindow `json:"seven_day"`
+	FableWeekly   *usageWindow `json:"fable_weekly"`
+	FableSevenDay *usageWindow `json:"fable_seven_day"`
+	SevenDayFable *usageWindow `json:"seven_day_fable"`
+	Limits        []struct {
 		Kind     string   `json:"kind"`
 		Percent  *float64 `json:"percent"`
 		ResetsAt any      `json:"resets_at"`
@@ -130,7 +133,7 @@ type usageResponse struct {
 // 4. それ以外の失敗は、応答の error.message か HTTP の status を返す
 // 5. 成功の応答から 5h・weekly・fable weekly の枠を読む
 func (p Provider) account(ctx context.Context, dir string) report.Account {
-	account := report.Account{Name: displayName(dir, p.system)}
+	account := report.Account{Name: p.displayName(dir)}
 
 	// Step 1: token を読めなければ、ログインしていないとして返す
 	creds, err := p.readCredentials(dir)
@@ -191,7 +194,8 @@ func (p Provider) account(ctx context.Context, dir string) report.Account {
 
 // readCredentials は dir の OAuth の token を、macOS では Keychain から、Keychain に無いかそれ以外の OS では .credentials.json から読む。
 func (p Provider) readCredentials(dir string) (credentials, error) {
-	raw := readKeychain(dir, dir == p.system)
+	// 付けない古い名前は既定の dir のログインなので、CLAUDE_CONFIG_DIR で別の dir を指したときは引かない（別のアカウントの token を読まないため）
+	raw := readKeychain(dir, dir == p.system && p.homeState != "")
 	if raw == nil {
 		b, err := os.ReadFile(filepath.Join(dir, ".credentials.json"))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -212,9 +216,9 @@ func (p Provider) readCredentials(dir string) (credentials, error) {
 var keychainUser = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 // readKeychain は macOS の Keychain から dir の token を読む（Orca の src/main/claude-accounts/runtime-auth/keychain.ts と同じ名前で引く）。
-// Claude Code 2.1 以降は、dir の sha256 の先頭 8 文字を service の名前に付ける。system の dir は、付けない古い名前も引く。
+// Claude Code 2.1 以降は、dir の sha256 の先頭 8 文字を service の名前に付ける。legacy なら、付けない古い名前も引く。
 // shortcut: Orca が引く symlink の実体の path の名前は引かない。symlink の dir で token が見つからないと言われたら足す
-func readKeychain(dir string, system bool) []byte {
+func readKeychain(dir string, legacy bool) []byte {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
@@ -224,7 +228,7 @@ func readKeychain(dir string, system bool) []byte {
 	}
 	sum := sha256.Sum256([]byte(norm.NFC.String(dir)))
 	services := []string{"Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]}
-	if system {
+	if legacy {
 		services = append(services, "Claude Code-credentials")
 	}
 	for _, service := range services {
@@ -239,11 +243,11 @@ func readKeychain(dir string, system bool) []byte {
 }
 
 // displayName は Claude Code が書いた .claude.json の email を返し、無ければ dir を返す。
-// system の dir は、CLAUDE_CONFIG_DIR が無いとき Claude Code が書く home の .claude.json も見る。
-func displayName(dir, system string) string {
+// CLAUDE_CONFIG_DIR が無いとき、Claude Code は system の .claude.json を dir ではなく home に書くので、そちらも見る。
+func (p Provider) displayName(dir string) string {
 	files := []string{filepath.Join(dir, ".claude.json")}
-	if dir == system {
-		files = append(files, filepath.Join(filepath.Dir(dir), ".claude.json"))
+	if dir == p.system && p.homeState != "" {
+		files = append(files, p.homeState)
 	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -273,34 +277,42 @@ func plan(subscription, tier string) string {
 }
 
 // windows は usage の応答から 5h・weekly・fable weekly の枠を並べる。
-// fable は Orca と同じく limits の weekly_scoped を先に見て、無ければ fable_weekly を見る。
+// fable は Orca と同じく limits の weekly_scoped を先に見て、無ければ fable_weekly・fable_seven_day・seven_day_fable の順に見る。
 func windows(body usageResponse) []report.Window {
 	var out []report.Window
 	add := func(name string, percent *float64, resetsAt any) {
-		if percent == nil {
-			return
-		}
 		out = append(out, report.Window{Name: name, UsedPercent: min(100, max(0, *percent)), ResetsAt: resetTime(resetsAt)})
 	}
-	addWindow := func(name string, w *usageWindow) {
-		if w == nil {
-			return
+	percent := func(w *usageWindow) *float64 {
+		switch {
+		case w == nil:
+			return nil
+		case w.Utilization != nil:
+			return w.Utilization
+		default:
+			return w.UsedPercentage
 		}
-		percent := w.Utilization
-		if percent == nil {
-			percent = w.UsedPercentage
-		}
-		add(name, percent, w.ResetsAt)
 	}
-	addWindow("5h", body.FiveHour)
-	addWindow("weekly", body.SevenDay)
+	for _, w := range []struct {
+		name string
+		w    *usageWindow
+	}{{"5h", body.FiveHour}, {"weekly", body.SevenDay}} {
+		if p := percent(w.w); p != nil {
+			add(w.name, p, w.w.ResetsAt)
+		}
+	}
 	for _, l := range body.Limits {
-		if l.Kind == "weekly_scoped" && l.Scope != nil && l.Scope.Model != nil && strings.EqualFold(strings.TrimSpace(l.Scope.Model.DisplayName), "fable") {
+		if l.Kind == "weekly_scoped" && l.Percent != nil && l.Scope != nil && l.Scope.Model != nil && strings.EqualFold(strings.TrimSpace(l.Scope.Model.DisplayName), "fable") {
 			add("fable weekly", l.Percent, l.ResetsAt)
 			return out
 		}
 	}
-	addWindow("fable weekly", body.FableWeekly)
+	for _, w := range []*usageWindow{body.FableWeekly, body.FableSevenDay, body.SevenDayFable} {
+		if p := percent(w); p != nil {
+			add("fable weekly", p, w.ResetsAt)
+			break
+		}
+	}
 	return out
 }
 

@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -23,6 +24,8 @@ var usageArgs = []string{"-p", "/usage", "--output-format", "json", "--print-tim
 
 // agy の changelog によると、1.1.11 より前の版は print mode の /usage で model の turn を使う
 var minVersion = [3]int{1, 1, 11}
+
+const billedError = "stopped: agy ran /usage as a billed model turn; check the agy version"
 
 // Provider は agy の CLI の /usage で、agy がログインしているアカウントの quota を読む。
 type Provider struct {
@@ -70,15 +73,16 @@ type envelope struct {
 // Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。
 // 1. 前の /usage が model の turn を使っていたら、動かさずに返す
 // 2. agy が無いか、版が 1.1.11 より古ければ、/usage を動かさずに返す
-// 3. /usage の出力から JSON の行を探し、model の turn を使っていたら以後は止める
-// 4. agy のエラーの行か、quota の行が無ければ、失敗として返す
-// 5. quota の群ごとに、使っている枠を並べる
+// 3. /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
+// 4. quota の行が無く model の turn の跡があれば、以後は動かさない（Orca と同じく、quota を読めた回は止めない）
+// 5. agy のエラーの行か、quota の行が無ければ、失敗として返す
+// 6. quota の群ごとに、使っている枠を並べる
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	service := report.Service{Name: "agy"}
 
 	// Step 1: 前の /usage が model の turn を使っていたら、動かさずに返す
 	if p.billed.Load() {
-		service.Error = "stopped: agy ran /usage as a billed model turn; check the agy version"
+		service.Error = billedError
 		return service
 	}
 
@@ -98,17 +102,16 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 		return service
 	}
 
-	// Step 3: /usage の出力から JSON の行を探し、model の turn を使っていたら以後は止める
+	// Step 3: /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
 	out, runErr := p.run(ctx, usageArgs...)
 	var usage, failure *envelope
+	var turned bool
 	for line := range bytes.Lines(out) {
 		var e envelope
 		if json.Unmarshal(bytes.TrimSpace(line), &e) != nil {
 			continue
 		}
-		if e.NumTurns > 0 || e.ConversationID != "" {
-			p.billed.Store(true)
-		}
+		turned = turned || e.NumTurns > 0 || e.ConversationID != ""
 		switch {
 		case e.Status == "SUCCESS" && e.Command != nil && e.Command.Name == "usage" && e.Command.Data != nil:
 			usage = &e
@@ -117,7 +120,14 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 		}
 	}
 
-	// Step 4: agy のエラーの行か、quota の行が無ければ、失敗として返す
+	// Step 4: quota の行が無く model の turn の跡があれば、以後は動かさない
+	if usage == nil && turned {
+		p.billed.Store(true)
+		service.Error = billedError
+		return service
+	}
+
+	// Step 5: agy のエラーの行か、quota の行が無ければ、失敗として返す
 	switch {
 	case usage == nil && failure != nil:
 		service.Error = "agy /usage failed: " + failure.Error
@@ -130,7 +140,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 		return service
 	}
 
-	// Step 5: quota の群ごとに、使っている枠を並べる
+	// Step 6: quota の群ごとに、使っている枠を並べる
 	account := report.Account{Name: "signed-in account"}
 	for _, g := range usage.Command.Data.Groups {
 		for _, b := range g.Buckets {
@@ -161,24 +171,19 @@ func windowName(window, name string) string {
 	}
 }
 
-// supported は agy --version の出力が minVersion 以上の版かを返す。
+// supported は agy --version の出力の最初の x.y.z が minVersion 以上かを返す。前後に文字が付いても読めるよう、出力の中から探す
 func supported(version string) bool {
-	parts := strings.SplitN(strings.TrimPrefix(version, "v"), ".", 3)
-	if len(parts) != 3 {
+	m := versionPattern.FindStringSubmatch(version)
+	if m == nil {
 		return false
 	}
-	var got [3]int
-	for i, part := range parts {
-		n, err := strconv.Atoi(strings.TrimRightFunc(part, func(r rune) bool { return r < '0' || r > '9' }))
-		if err != nil {
-			return false
-		}
-		got[i] = n
-	}
-	for i := range got {
-		if got[i] != minVersion[i] {
-			return got[i] > minVersion[i]
+	for i := range minVersion {
+		n, _ := strconv.Atoi(m[i+1])
+		if n != minVersion[i] {
+			return n > minVersion[i]
 		}
 	}
 	return true
 }
+
+var versionPattern = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)

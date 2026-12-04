@@ -115,3 +115,22 @@ func TestProviderFetch(t *testing.T) {
 		}
 	})
 }
+
+func TestSupported(t *testing.T) {
+	t.Run("--version の出力の中の最初の x.y.z を、1.1.11 と比べる", func(t *testing.T) {
+		// Arrange
+		outputs := []string{"1.1.10", "agy 1.1.11\n", "Antigravity CLI 1.5.23 (build 7)", "2.0.0", "unknown"}
+
+		// Act
+		var got []bool
+		for _, o := range outputs {
+			got = append(got, supported(o))
+		}
+
+		// Assert
+		want := []bool{false, true, true, true, false}
+		if !slices.Equal(got, want) {
+			t.Errorf("supported(%q) = %v, want %v", outputs, got, want)
+		}
+	})
+}

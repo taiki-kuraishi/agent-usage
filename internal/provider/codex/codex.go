@@ -213,6 +213,22 @@ const (
 	toleranceMinutes = 1
 )
 
+// kind は枠を長さで 5h・weekly・unknown に分け、使用率の無い枠は空にする。
+func kind(w *usageWindow) string {
+	if w == nil || w.UsedPercent == nil {
+		return ""
+	}
+	minutes := math.Ceil(w.LimitWindowSeconds / 60)
+	switch {
+	case math.Abs(minutes-sessionMinutes) <= toleranceMinutes:
+		return "5h"
+	case math.Abs(minutes-weeklyMinutes) <= toleranceMinutes:
+		return "weekly"
+	default:
+		return "unknown"
+	}
+}
+
 // windows は応答の 2 つの枠を、長さで 5h と weekly に分けて並べる。
 // 1. 長さが 5h か weekly に合う枠を、それぞれ最初の 1 つだけ取る
 // 2. どちらでもない長さの枠は、Orca と同じく primary を 5h、secondary を weekly とみなす
@@ -226,26 +242,24 @@ func windows(body usageResponse) []report.Window {
 	// Step 1: 長さが 5h か weekly に合う枠を、それぞれ最初の 1 つだけ取る
 	var session, weekly *usageWindow
 	for _, w := range []*usageWindow{primary, secondary} {
-		if w == nil || w.UsedPercent == nil {
-			continue
-		}
-		minutes := math.Ceil(w.LimitWindowSeconds / 60)
-		switch {
-		case math.Abs(minutes-sessionMinutes) <= toleranceMinutes && session == nil:
-			session = w
-		case math.Abs(minutes-weeklyMinutes) <= toleranceMinutes && weekly == nil:
-			weekly = w
+		switch kind(w) {
+		case "5h":
+			if session == nil {
+				session = w
+			}
+		case "weekly":
+			if weekly == nil {
+				weekly = w
+			}
 		}
 	}
 
-	// Step 2: どちらでもない長さの枠は、primary を 5h、secondary を weekly とみなす
-	if session == nil && weekly == nil {
-		if primary != nil && primary.UsedPercent != nil {
-			session = primary
-		}
-		if secondary != nil && secondary.UsedPercent != nil {
-			weekly = secondary
-		}
+	// Step 2: どちらでもない長さの枠は、Orca と同じく primary を 5h、secondary を weekly とみなす
+	if session == nil && kind(primary) == "unknown" {
+		session = primary
+	}
+	if weekly == nil && kind(secondary) == "unknown" {
+		weekly = secondary
 	}
 	var out []report.Window
 	for _, w := range []struct {
