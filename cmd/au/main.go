@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/taiki-kuraishi/agent-usage/internal/config"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/agy"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/claude"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/codex"
@@ -60,19 +61,19 @@ func run(ctx context.Context, opts options) error {
 	if err != nil {
 		return err
 	}
-	path, err := configPath()
+	path, err := config.Path()
 	if err != nil {
 		return err
 	}
-	c, err := loadConfig(path)
+	accounts, err := config.Load(path)
 	if err != nil {
 		return err
 	}
 	providers := []usage.Provider{
-		claude.New(home, append(c.dirs("claude"), opts.claudeDirs...)),
-		codex.New(home, append(c.dirs("codex"), opts.codexDirs...)),
+		claude.New(home, append(accounts.Dirs("claude"), opts.claudeDirs...)),
+		codex.New(home, append(accounts.Dirs("codex"), opts.codexDirs...)),
 		agy.New(),
-		opencodego.New(opencodeKeys(c["opencode-go"], os.Environ())),
+		opencodego.New(opencodego.Keys(accounts.Keys("opencode-go"), os.Environ())),
 	}
 
 	// Step 2: --watch なら、画面を開いたまま取り直し続ける

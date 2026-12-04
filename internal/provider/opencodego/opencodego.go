@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -27,22 +28,31 @@ type Key struct {
 	Value string
 }
 
-// KeysFromEnv は KEY=VALUE の並びから OpenCode Go の key を名前の順に取り出す。
-// 1. 前置きが付き、名前と値が空でない組だけを残す
-// 2. 名前を小文字にして、名前の順に並べる
-func KeysFromEnv(environ []string) []Key {
-	var keys []Key
+// Keys は登録した key と、KEY=VALUE の並びのうち前置きの付いた環境変数の key を、名前の順に返す。
+// 同じ名前は環境変数の key を使い、file を書き換えずに一度だけ別の key で試せるようにする
+// 1. 登録した key を名前で並べる
+// 2. 前置きが付き、名前と値が空でない環境変数だけを、名前を小文字にして上書きする
+// 3. 名前の順に並べる
+func Keys(saved map[string]string, environ []string) []Key {
+	// Step 1: 登録した key を名前で並べる
+	byName := map[string]string{}
+	maps.Copy(byName, saved)
+
+	// Step 2: 前置きが付き、名前と値が空でない環境変数だけを、名前を小文字にして上書きする
 	for _, kv := range environ {
-		// Step 1: 前置きが付き、名前と値が空でない組だけを残す
 		name, value, _ := strings.Cut(kv, "=")
 		name, ok := strings.CutPrefix(name, KeyEnvPrefix)
 		if !ok || name == "" || value == "" {
 			continue
 		}
-		// Step 2: 名前を小文字にして、名前の順に並べる
-		keys = append(keys, Key{Name: strings.ToLower(name), Value: value})
+		byName[strings.ToLower(name)] = value
 	}
-	slices.SortFunc(keys, func(a, b Key) int { return strings.Compare(a.Name, b.Name) })
+
+	// Step 3: 名前の順に並べる
+	keys := make([]Key, 0, len(byName))
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		keys = append(keys, Key{Name: name, Value: byName[name]})
+	}
 	return keys
 }
 
