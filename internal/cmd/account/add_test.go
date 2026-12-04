@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"os"
@@ -9,7 +9,7 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 )
 
-func TestAccountAdd(t *testing.T) {
+func TestAdd(t *testing.T) {
 	t.Run("stdin の key を名前を小文字にして保存する", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)

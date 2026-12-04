@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"errors"
@@ -16,14 +16,14 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/opencodego"
 )
 
-// newAccountAddCmd はアカウントを登録する au account add を返す。
+// newAddCmd はアカウントを登録する au account add を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
 // 2. claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
 // 3. 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
 // 4. claude と codex は DIR を絶対 path にし、dir でなければ止まる
 // 5. opencode-go は key を読む
 // 6. 同じ名前があれば置き換えて保存する
-func newAccountAddCmd() *cobra.Command {
+func newAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "add <PROVIDER> <NAME> [DIR]",
 		Short: "Register an account, replacing the one with the same name",
@@ -39,7 +39,7 @@ func newAccountAddCmd() *cobra.Command {
 			if len(args) == 2 && args[0] != "opencode-go" {
 				return nil, cobra.ShellCompDirectiveFilterDirs
 			}
-			return completeAccountProvider(cmd, args, toComplete)
+			return completeProvider(cmd, args, toComplete)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Step 1: provider と名前を確かめ、名前は小文字にする

@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"fmt"
@@ -9,16 +9,16 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 )
 
-// newAccountRemoveCmd は登録したアカウントを消す au account remove を返す。
+// newRemoveCmd は登録したアカウントを消す au account remove を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
 // 2. アカウントを消し、登録されていない名前なら、そう返す
 // 3. 消した後の一覧を保存する
-func newAccountRemoveCmd() *cobra.Command {
+func newRemoveCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "remove <PROVIDER> <NAME>",
 		Short:             "Remove a registered account",
 		Args:              cobra.ExactArgs(2),
-		ValidArgsFunction: completeAccountProvider,
+		ValidArgsFunction: completeProvider,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Step 1: provider と名前を確かめ、名前は小文字にする
 			provider, name := args[0], strings.ToLower(args[1])

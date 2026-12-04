@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 )
 
-func TestAccountList(t *testing.T) {
+func TestList(t *testing.T) {
 	t.Run("provider と名前の順に、dir と、key を出さずに登録済みとだけ並べる", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)

@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ func isolate(t *testing.T) string {
 // runAccount は au account に args と stdin を渡して動かし、stdout とエラーを返す。
 func runAccount(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
-	cmd := newAccountCmd()
+	cmd := NewCmd()
 	cmd.SetArgs(args)
 	cmd.SetIn(strings.NewReader(stdin))
 	var out bytes.Buffer

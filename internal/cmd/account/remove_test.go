@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"reflect"
@@ -7,7 +7,7 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 )
 
-func TestAccountRemove(t *testing.T) {
+func TestRemove(t *testing.T) {
 	t.Run("名前の key を消し、provider の key が無くなれば provider ごと消す", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)

@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/taiki-kuraishi/agent-usage/internal/cmd/account"
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/agy"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/claude"
@@ -37,7 +38,7 @@ func main() {
 	cmd.Flags().StringArrayVar(&opts.claudeDirs, "claude-dir", nil, "also read this claude config dir (CLAUDE_CONFIG_DIR) without registering it; repeatable")
 	cmd.Flags().StringArrayVar(&opts.codexDirs, "codex-dir", nil, "also read this codex home (CODEX_HOME) without registering it; repeatable")
 	cmd.MarkFlagsMutuallyExclusive("json", "watch")
-	cmd.AddCommand(newAccountCmd())
+	cmd.AddCommand(account.NewCmd())
 	if err := fang.Execute(context.Background(), cmd); err != nil {
 		os.Exit(1)
 	}

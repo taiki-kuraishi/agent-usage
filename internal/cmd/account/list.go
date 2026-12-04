@@ -1,4 +1,4 @@
-package main
+package account
 
 import (
 	"cmp"
@@ -12,8 +12,8 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
 )
 
-// newAccountListCmd は登録したアカウントを provider と名前の順に、dir か key を登録済みとだけ並べる au account list を返す。
-func newAccountListCmd() *cobra.Command {
+// newListCmd は登録したアカウントを provider と名前の順に、dir か key を登録済みとだけ並べる au account list を返す。
+func newListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "List the registered accounts with their dirs, without API keys",
