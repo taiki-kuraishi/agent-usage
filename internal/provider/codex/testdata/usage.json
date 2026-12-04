@@ -1,0 +1,15 @@
+{
+  "email": "codex1@example.com",
+  "plan_type": "pro",
+  "rate_limit": {
+    "allowed": true,
+    "limit_reached": false,
+    "primary_window": {
+      "used_percent": 3,
+      "limit_window_seconds": 604800,
+      "reset_after_seconds": 529060,
+      "reset_at": 1796891231
+    },
+    "secondary_window": null
+  }
+}

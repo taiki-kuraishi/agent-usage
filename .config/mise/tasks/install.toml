@@ -1,0 +1,3 @@
+[install]
+description = "Install the tools and the Git hooks"
+run = ["mise install --locked", "lefthook install"]
