@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,7 +20,7 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/opencodego"
 )
 
-var accountProviders = []string{"opencode-go"}
+var accountProviders = []string{"claude", "codex", "opencode-go"}
 
 var accountName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -36,17 +38,29 @@ func newAccountCmd() *cobra.Command {
 
 // newAccountAddCmd はアカウントを登録する au account add を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
-// 2. 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
-// 3. opencode-go の key を読み、同じ名前があれば置き換えて保存する
+// 2. claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
+// 3. 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
+// 4. claude と codex は DIR を絶対 path にし、dir でなければ止まる
+// 5. opencode-go は key を読む
+// 6. 同じ名前があれば置き換えて保存する
 func newAccountAddCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "add opencode-go <NAME>",
+		Use:   "add <PROVIDER> <NAME> [DIR]",
 		Short: "Register an account, replacing the one with the same name",
 		Long: "Registers an account under NAME (lowercased), replacing the one with the same name.\n" +
-			"opencode-go asks for the API key without echo on a terminal, and reads it from stdin otherwise.\n" +
+			"claude and codex take the config dir of the account (CLAUDE_CONFIG_DIR, CODEX_HOME) as DIR.\n" +
+			"opencode-go takes no DIR, and asks for the API key without echo on a terminal and reads it from stdin otherwise.\n" +
 			"When " + opencodego.KeyEnvPrefix + "<NAME> is also set, au uses the environment variable instead of the saved key.",
-		Args:              cobra.ExactArgs(2),
-		ValidArgsFunction: completeAccountProvider,
+		Example: "  au account add claude work ~/.claude-work\n" +
+			"  au account add codex work ~/.codex-work\n" +
+			"  au account add opencode-go work",
+		Args: cobra.RangeArgs(2, 3),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) == 2 && args[0] != "opencode-go" {
+				return nil, cobra.ShellCompDirectiveFilterDirs
+			}
+			return completeAccountProvider(cmd, args, toComplete)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Step 1: provider と名前を確かめ、名前は小文字にする
 			provider, name := args[0], strings.ToLower(args[1])
@@ -54,7 +68,15 @@ func newAccountAddCmd() *cobra.Command {
 				return err
 			}
 
-			// Step 2: 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
+			// Step 2: claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
+			if hasKey := provider == "opencode-go"; hasKey != (len(args) == 2) {
+				if hasKey {
+					return errors.New("opencode-go takes no DIR; au asks for the API key")
+				}
+				return fmt.Errorf("give the config dir of the %s account as DIR", provider)
+			}
+
+			// Step 3: 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
 			path, err := configPath()
 			if err != nil {
 				return err
@@ -64,15 +86,27 @@ func newAccountAddCmd() *cobra.Command {
 				return err
 			}
 
-			// Step 3: opencode-go の key を読み、同じ名前があれば置き換えて保存する
-			key, err := readKey(cmd)
-			if err != nil {
-				return err
+			var a account
+			if len(args) == 3 {
+				// Step 4: claude と codex は DIR を絶対 path にし、dir でなければ止まる
+				if a.Dir, err = filepath.Abs(args[2]); err != nil {
+					return err
+				}
+				if info, err := os.Stat(a.Dir); err != nil || !info.IsDir() {
+					return fmt.Errorf("no directory at %s", a.Dir)
+				}
+			} else {
+				// Step 5: opencode-go は key を読む
+				if a.Key, err = readKey(cmd); err != nil {
+					return err
+				}
 			}
+
+			// Step 6: 同じ名前があれば置き換えて保存する
 			if c[provider] == nil {
 				c[provider] = map[string]account{}
 			}
-			c[provider][name] = account{Key: key}
+			c[provider][name] = a
 			if err := c.save(path); err != nil {
 				return err
 			}
@@ -82,11 +116,11 @@ func newAccountAddCmd() *cobra.Command {
 	}
 }
 
-// newAccountListCmd は登録したアカウントを provider と名前の順に並べる au account list を返す。
+// newAccountListCmd は登録したアカウントを provider と名前の順に、dir か key を登録済みとだけ並べる au account list を返す。
 func newAccountListCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
-		Short: "List the registered accounts without their API keys",
+		Short: "List the registered accounts with their dirs, without API keys",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			path, err := configPath()
@@ -100,7 +134,7 @@ func newAccountListCmd() *cobra.Command {
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			for _, provider := range slices.Sorted(maps.Keys(c)) {
 				for _, name := range slices.Sorted(maps.Keys(c[provider])) {
-					fmt.Fprintf(w, "%s\t%s\tAPI key saved\n", provider, name)
+					fmt.Fprintf(w, "%s\t%s\t%s\n", provider, name, cmp.Or(c[provider][name].Dir, "API key saved"))
 				}
 			}
 			return w.Flush()

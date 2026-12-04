@@ -31,27 +31,20 @@ type Provider struct {
 	run func(ctx context.Context, configDir string, args ...string) ([]byte, error)
 }
 
-// New は system の dir・Orca のアカウント別の dir・extra を探す Provider を返す。
-// 1. system の dir（CLAUDE_CONFIG_DIR か ~/.claude）と Orca の claude-profiles/*/home のうち、ログインの跡があるものを並べる
+// New は system の dir と extra を読む Provider を返す。
+// 1. system の dir（CLAUDE_CONFIG_DIR か ~/.claude）は、ログインの跡があるときだけ並べる
 // 2. extra は跡が無くても並べ、ログインしていなければそれを表示する
-func New(home string, orcaDataDirs, extra []string) Provider {
+func New(home string, extra []string) Provider {
 	system := os.Getenv("CLAUDE_CONFIG_DIR")
 	if system == "" {
 		system = filepath.Join(home, ".claude")
 	}
 	system = filepath.Clean(system)
 
-	// Step 1: system の dir と Orca の claude-profiles/*/home のうち、ログインの跡があるものを並べる
-	candidates := []string{system}
-	for _, d := range orcaDataDirs {
-		profiles, _ := filepath.Glob(filepath.Join(d, "claude-profiles", "*", "home"))
-		candidates = append(candidates, profiles...)
-	}
+	// Step 1: system の dir は、ログインの跡があるときだけ並べる
 	var dirs []string
-	for _, dir := range candidates {
-		if signedIn(dir) {
-			dirs = append(dirs, dir)
-		}
+	if signedIn(system) {
+		dirs = append(dirs, system)
 	}
 
 	// Step 2: extra は跡が無くても並べ、ログインしていなければそれを表示する
@@ -94,7 +87,7 @@ func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, e
 // Fetch は dir ごとに claude を並行に動かし、claude の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
-		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; add one with --claude-dir"}
+		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; register one with au account add claude <NAME> <DIR>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup
