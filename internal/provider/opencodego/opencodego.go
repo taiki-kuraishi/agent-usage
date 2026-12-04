@@ -30,11 +30,11 @@ type Key struct {
 
 // Keys は登録した key と、KEY=VALUE の並びのうち前置きの付いた環境変数の key を、名前の順に返す。
 // 同じ名前は環境変数の key を使い、file を書き換えずに一度だけ別の key で試せるようにする
-// 1. 登録した key を名前で並べる
+// 1. 登録した key を、名前から引ける形に写す
 // 2. 前置きが付き、名前と値が空でない環境変数だけを、名前を小文字にして上書きする
 // 3. 名前の順に並べる
 func Keys(saved map[string]string, environ []string) []Key {
-	// Step 1: 登録した key を名前で並べる
+	// Step 1: 登録した key を、名前から引ける形に写す
 	byName := map[string]string{}
 	maps.Copy(byName, saved)
 

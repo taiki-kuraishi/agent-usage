@@ -22,8 +22,13 @@ type Account struct {
 
 // Path は登録したアカウントを保存する file の path を返す。
 // macOS でも os.UserConfigDir（~/Library/Application Support）を使わず、gh と同じく XDG_CONFIG_HOME か ~/.config に置き、どの OS でも同じ場所を探せばよいようにする
+// 1. XDG_CONFIG_HOME があれば、その下を使う
+// 2. 無ければ、~/.config の下を使う
 func Path() (string, error) {
+	// Step 1: XDG_CONFIG_HOME があれば、その下を使う
 	dir := os.Getenv("XDG_CONFIG_HOME")
+
+	// Step 2: 無ければ、~/.config の下を使う
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -62,11 +67,17 @@ func Load(path string) (Accounts, error) {
 
 // Save は a を path に、本人だけが読める権限で書く。
 // 途中で落ちても前の file が残るよう、同じ dir の一時 file に書いてから rename する
+// 1. JSON にする
+// 2. dir を、本人だけが使える権限にして用意する
+// 3. 同じ dir の一時 file に書いて同期し、rename で置き換える
 func (a Accounts) Save(path string) error {
+	// Step 1: JSON にする
 	b, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err
 	}
+
+	// Step 2: dir を、本人だけが使える権限にして用意する
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -74,6 +85,8 @@ func (a Accounts) Save(path string) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
+
+	// Step 3: 同じ dir の一時 file に書いて同期し、rename で置き換える
 	tmp, err := os.CreateTemp(dir, ".config-*.json")
 	if err != nil {
 		return err
@@ -94,10 +107,15 @@ func (a Accounts) Save(path string) error {
 }
 
 // Set は provider の name に account を登録し、同じ名前があれば置き換える。
+// 1. provider のアカウントがまだ無ければ、入れ物を作る
+// 2. name に account を入れる
 func (a Accounts) Set(provider, name string, account Account) {
+	// Step 1: provider のアカウントがまだ無ければ、入れ物を作る
 	if a[provider] == nil {
 		a[provider] = map[string]Account{}
 	}
+
+	// Step 2: name に account を入れる
 	a[provider][name] = account
 }
 

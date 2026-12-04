@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -85,6 +86,25 @@ func TestAccountAdd(t *testing.T) {
 
 		// Assert
 		if got, want := err.Error(), "no DIR for opencode-go; au asks for the API key"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("壊れた file なら、key を読む前に、中身を出さずに直すか消すよう返す", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"opencode-go": {"work": {"key": "key-secret"`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Act
+		_, err := runAccount(t, "", "add", "opencode-go", "work")
+
+		// Assert
+		if got, want := err.Error(), "the account list in "+path+" is not valid; fix or delete it"; got != want {
 			t.Errorf("error = %q, want %q", got, want)
 		}
 	})

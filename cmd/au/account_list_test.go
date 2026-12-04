@@ -27,4 +27,17 @@ func TestAccountList(t *testing.T) {
 			t.Errorf("list =\n%s\nwant\n%s", out, want)
 		}
 	})
+
+	t.Run("file が無ければ、何も並べない", func(t *testing.T) {
+		// Arrange
+		isolate(t)
+
+		// Act
+		out, err := runAccount(t, "", "list")
+
+		// Assert
+		if out != "" || err != nil {
+			t.Errorf("list = %q, %v, want empty", out, err)
+		}
+	})
 }
