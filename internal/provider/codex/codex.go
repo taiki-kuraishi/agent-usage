@@ -46,27 +46,20 @@ type Provider struct {
 	run  func(ctx context.Context, dir string, requests []byte) ([]byte, error)
 }
 
-// New は system の dir・Orca のアカウント別の dir・extra を探す Provider を返す。
-// 1. system の dir（CODEX_HOME か ~/.codex）と Orca の codex-accounts/*/home のうち、auth.json があるものを並べる
+// New は system の dir と extra を読む Provider を返す。
+// 1. system の dir（CODEX_HOME か ~/.codex）は、auth.json があるときだけ並べる
 // 2. extra は auth.json が無くても並べ、ログインしていなければそれを表示する
-func New(home string, orcaDataDirs, extra []string) Provider {
+func New(home string, extra []string) Provider {
 	system := os.Getenv("CODEX_HOME")
 	if system == "" {
 		system = filepath.Join(home, ".codex")
 	}
 	system = filepath.Clean(system)
 
-	// Step 1: system の dir と Orca の codex-accounts/*/home のうち、auth.json があるものを並べる
-	candidates := []string{system}
-	for _, d := range orcaDataDirs {
-		accounts, _ := filepath.Glob(filepath.Join(d, "codex-accounts", "*", "home"))
-		candidates = append(candidates, accounts...)
-	}
+	// Step 1: system の dir は、auth.json があるときだけ並べる
 	var dirs []string
-	for _, dir := range candidates {
-		if _, err := os.Stat(filepath.Join(dir, "auth.json")); err == nil {
-			dirs = append(dirs, dir)
-		}
+	if _, err := os.Stat(filepath.Join(system, "auth.json")); err == nil {
+		dirs = append(dirs, system)
 	}
 
 	// Step 2: extra は auth.json が無くても並べ、ログインしていなければそれを表示する
@@ -121,7 +114,7 @@ func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, err
 // Fetch は dir ごとに codex app-server を並行に動かし、codex の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
-		return report.Service{Name: "codex", Error: "no signed-in codex home found; add one with --codex-dir"}
+		return report.Service{Name: "codex", Error: "no signed-in codex home found; register one with au account add codex <NAME> <DIR>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup

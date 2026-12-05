@@ -133,26 +133,22 @@ func TestProviderFetch(t *testing.T) {
 }
 
 func TestNew(t *testing.T) {
-	t.Run("system の dir と Orca の claude-profiles のうちログインの跡がある dir と、指定された dir を並べる", func(t *testing.T) {
+	t.Run("ログインの跡がある system の dir と、指定された dir を重ねずに並べる", func(t *testing.T) {
 		// Arrange
 		home := t.TempDir()
 		t.Setenv("CLAUDE_CONFIG_DIR", "")
 		system := filepath.Join(home, ".claude")
-		profile := filepath.Join(home, "orca", "claude-profiles", "a", "home")
-		for _, d := range []string{system, profile} {
-			if err := os.MkdirAll(d, 0o700); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.MkdirAll(system, 0o700); err != nil {
+			t.Fatal(err)
 		}
 		write(t, filepath.Join(system, ".credentials.json"), `{}`)
-		write(t, filepath.Join(profile, ".credentials.json"), `{}`)
 		extra := filepath.Join(home, "extra")
 
 		// Act
-		provider := New(home, []string{filepath.Join(home, "orca")}, []string{extra, system + "/"})
+		provider := New(home, []string{extra, system + "/"})
 
 		// Assert
-		want := []string{system, profile, extra}
+		want := []string{system, extra}
 		if !slices.Equal(provider.dirs, want) {
 			t.Errorf("New() dirs = %v, want %v", provider.dirs, want)
 		}

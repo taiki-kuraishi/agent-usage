@@ -117,13 +117,61 @@ func TestAccountAdd(t *testing.T) {
 			t.Errorf("error = %q, want %q", got, want)
 		}
 	})
+
+	t.Run("claude の DIR を絶対 path にして保存する", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		dir := t.TempDir()
+		t.Chdir(filepath.Dir(dir))
+
+		// Act
+		_, err := runAccount(t, "", "add", "claude", "work", filepath.Base(dir))
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := config{"claude": {"work": {Dir: dir}}}
+		if got := load(t, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("config = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("codex の DIR が空なら、cwd を登録せずに DIR を求める", func(t *testing.T) {
+		// Arrange
+		isolate(t)
+
+		// Act
+		_, err := runAccount(t, "", "add", "codex", "work", "")
+
+		// Assert
+		if got, want := err.Error(), "give the config dir of the codex account as DIR"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("opencode-go に DIR を付けると、key を聞くと返す", func(t *testing.T) {
+		// Arrange
+		isolate(t)
+
+		// Act
+		_, err := runAccount(t, "key-work", "add", "opencode-go", "work", t.TempDir())
+
+		// Assert
+		if got, want := err.Error(), "no DIR for opencode-go; au asks for the API key"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestAccountList(t *testing.T) {
-	t.Run("provider と名前の順に、key を出さずに登録済みとだけ並べる", func(t *testing.T) {
+	t.Run("provider と名前の順に、dir と、key を出さずに登録済みとだけ並べる", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)
-		save(t, path, config{"opencode-go": {"work": {Key: "key-work"}, "personal": {Key: "key-personal"}}})
+		save(t, path, config{
+			"opencode-go": {"work": {Key: "key-work"}, "personal": {Key: "key-personal"}},
+			"codex":       {"work": {Dir: "/home/u/.codex-work"}},
+		})
 
 		// Act
 		out, err := runAccount(t, "", "list")
@@ -132,7 +180,7 @@ func TestAccountList(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "opencode-go  personal  API key saved\nopencode-go  work      API key saved\n"
+		want := "codex        work      /home/u/.codex-work\nopencode-go  personal  API key saved\nopencode-go  work      API key saved\n"
 		if out != want {
 			t.Errorf("list =\n%s\nwant\n%s", out, want)
 		}

@@ -5,16 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // config は provider ごと、名前ごとに登録したアカウント。
 type config map[string]map[string]account
 
-// account は登録した 1 つのアカウント。opencode-go は API key を持つ。
+// account は登録した 1 つのアカウント。claude と codex は config の dir を、opencode-go は API key を持つ。
 type account struct {
+	Dir string `json:"dir,omitempty"`
 	Key string `json:"key,omitempty"`
+}
+
+// dirs は provider に登録した dir を、名前の順に返す。
+func (c config) dirs(provider string) []string {
+	var dirs []string
+	for _, name := range slices.Sorted(maps.Keys(c[provider])) {
+		dirs = append(dirs, c[provider][name].Dir)
+	}
+	return dirs
 }
 
 // configPath は登録したアカウントを保存する file の path を返す。
