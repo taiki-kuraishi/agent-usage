@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/config"
-	"github.com/taiki-kuraishi/agent-usage/internal/provider/opencodego"
 )
 
 // newAddCmd はアカウントを登録する au account add を返す。
@@ -29,8 +28,7 @@ func newAddCmd() *cobra.Command {
 		Short: "Register an account, replacing the one with the same name",
 		Long: "Registers an account under NAME (lowercased), replacing the one with the same name.\n" +
 			"claude and codex take the config dir of the account (CLAUDE_CONFIG_DIR, CODEX_HOME) as DIR.\n" +
-			"opencode-go takes no DIR, and asks for the API key without echo on a terminal and reads it from stdin otherwise.\n" +
-			"When " + opencodego.KeyEnvPrefix + "<NAME> is also set, au uses the environment variable instead of the saved key.",
+			"opencode-go takes no DIR, and asks for the API key without echo on a terminal and reads it from stdin otherwise.",
 		Example: "  au account add claude work ~/.claude-work\n" +
 			"  au account add codex work ~/.codex-work\n" +
 			"  au account add opencode-go work",

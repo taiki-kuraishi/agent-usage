@@ -106,7 +106,7 @@ func TestProviderFetch(t *testing.T) {
 		service := Provider{keys: nil, url: "http://127.0.0.1:0"}.Fetch(context.Background())
 
 		// Assert
-		want := report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME> or set OPENCODE_GO_API_KEY_<NAME>"}
+		want := report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}
 		if !reflect.DeepEqual(service, want) {
 			t.Errorf("Fetch() = %+v, want %+v", service, want)
 		}
@@ -114,16 +114,15 @@ func TestProviderFetch(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
-	t.Run("登録した key と前置きの付いた環境変数の key を名前の順に並べ、同じ名前は環境変数の key を使う", func(t *testing.T) {
+	t.Run("登録した key を名前の順に並べる", func(t *testing.T) {
 		// Arrange
-		saved := map[string]string{"work": "key-saved", "personal": "key-personal"}
-		environ := []string{"OPENCODE_GO_API_KEY_WORK=key-env", "HOME=/home/user", "OPENCODE_GO_API_KEY_=key-empty-name", "OPENCODE_GO_API_KEY_CI=key-ci"}
+		saved := map[string]string{"work": "key-work", "personal": "key-personal"}
 
 		// Act
-		keys := Keys(saved, environ)
+		keys := Keys(saved)
 
 		// Assert
-		want := []Key{{Name: "ci", Value: "key-ci"}, {Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-env"}}
+		want := []Key{{Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-work"}}
 		if !reflect.DeepEqual(keys, want) {
 			t.Errorf("Keys() = %+v, want %+v", keys, want)
 		}
