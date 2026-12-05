@@ -98,7 +98,7 @@ func TestProviderFetch(t *testing.T) {
 		service := provider.Fetch(context.Background())
 
 		// Assert
-		want := report.Account{Name: "codex1@example.com", Error: "ChatGPT sign-in expired or revoked; run codex with this home to sign in again"}
+		want := report.Account{Name: "codex1@example.com", Error: "ChatGPT sign-in expired or revoked; sign in again with au account add codex <NAME>, or run codex login with this home"}
 		if account := service.Accounts[0]; account.Name != want.Name || account.Error != want.Error {
 			t.Errorf("Fetch() account = %+v, want %+v", account, want)
 		}

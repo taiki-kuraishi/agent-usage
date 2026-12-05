@@ -93,7 +93,7 @@ func TestProviderFetch(t *testing.T) {
 		service := provider.Fetch(context.Background())
 
 		// Assert
-		want := report.Account{Name: "/tmp/empty", Error: "not signed in; run claude with this config dir to sign in"}
+		want := report.Account{Name: "/tmp/empty", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
 		if account := service.Accounts[0]; account.Name != want.Name || account.Error != want.Error {
 			t.Errorf("Fetch() account = %+v, want %+v", account, want)
 		}
@@ -110,7 +110,7 @@ func TestProviderFetch(t *testing.T) {
 		service := provider.Fetch(context.Background())
 
 		// Assert
-		want := report.Account{Name: "claude2@example.com", Plan: "team", Error: "claude /usage showed no plan usage; sign in again with this config dir or update claude"}
+		want := report.Account{Name: "claude2@example.com", Plan: "team", Error: "claude /usage showed no plan usage; sign in again with au account add claude <NAME> or with this config dir, or update claude"}
 		if account := service.Accounts[0]; account.Name != want.Name || account.Plan != want.Plan || account.Error != want.Error {
 			t.Errorf("Fetch() account = %+v, want %+v", account, want)
 		}

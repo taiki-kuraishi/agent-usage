@@ -71,13 +71,19 @@ func New(home string, extra []string) Provider {
 	return Provider{dirs: dirs, run: runAppServer}
 }
 
-// runAppServer は CODEX_HOME を dir にした codex app-server に requests を送り、全ての応答が届くまでの stdout を返す。
+// Command は CODEX_HOME を dir にした codex を返す。
+func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "codex", args...)
+	cmd.Env = append(os.Environ(), "CODEX_HOME="+dir)
+	return cmd
+}
+
+// runAppServer は Command の codex app-server に requests を送り、全ての応答が届くまでの stdout を返す。
 // app-server は stdin が閉じると応答を待たずに終わるので、応答が届くまで stdin を開けておく
 func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "codex", "app-server")
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+dir)
+	cmd := Command(ctx, dir, "app-server")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -114,7 +120,7 @@ func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, err
 // Fetch は dir ごとに codex app-server を並行に動かし、codex の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
-		return report.Service{Name: "codex", Error: "no signed-in codex home found; register one with au account add codex <NAME> <DIR>"}
+		return report.Service{Name: "codex", Error: "no signed-in codex home found; sign in with au account add codex <NAME>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup
@@ -197,7 +203,7 @@ func (p Provider) account(ctx context.Context, dir string) report.Account {
 		account.Error = "codex could not read the account: " + first
 		return account
 	case read.Result == nil || read.Result.Account == nil:
-		account.Error = "not signed in; run codex login with this home"
+		account.Error = "not signed in; sign in with au account add codex <NAME>, or run codex login with this home"
 		return account
 	case read.Result.Account.Type != "chatgpt":
 		account.Error = fmt.Sprintf("signed in with %s, not ChatGPT; only ChatGPT sign-ins have usage limits", read.Result.Account.Type)
@@ -229,7 +235,7 @@ func (p Provider) account(ctx context.Context, dir string) report.Account {
 // app-server は backend の応答を「401 Unauthorized; content-type=…; body={…」と文に埋めて返すので、401 は文から見分ける
 func rateLimitsError(message string) string {
 	if strings.Contains(message, "401 Unauthorized") {
-		return "ChatGPT sign-in expired or revoked; run codex with this home to sign in again"
+		return "ChatGPT sign-in expired or revoked; sign in again with au account add codex <NAME>, or run codex login with this home"
 	}
 	first, _, _ := strings.Cut(message, "\n")
 	return "codex could not read rate limits: " + first

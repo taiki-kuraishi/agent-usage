@@ -65,14 +65,12 @@ func signedIn(dir string) bool {
 	return err == nil
 }
 
-// 環境の API key や token は dir のログインより優先され、どの dir でも同じ認証で /usage を読むことになるので、claude には渡さない
+// 環境の API key や token は dir のログインより優先され、どの dir でも同じ認証で動くことになるので、claude には渡さない
 var authEnv = []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
 
-// runClaude は claude を、環境の API key と token を除いて動かし、stdout を返す。
-// system の dir に CLAUDE_CONFIG_DIR を付けると、Claude Code は ~/.claude.json と macOS の Keychain の古い名前を読まなくなるので、system の dir では環境のまま動かす
-func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+// Command は、環境の API key と token を除いた claude を返す。configDir が空なら環境の CLAUDE_CONFIG_DIR のまま、空でなければその dir で動かす。
+// system の dir に CLAUDE_CONFIG_DIR を付けると、Claude Code は ~/.claude.json と macOS の Keychain の古い名前を読まなくなるので、system の dir は空で渡す
+func Command(ctx context.Context, configDir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
@@ -81,13 +79,20 @@ func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, e
 	if configDir != "" {
 		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+configDir)
 	}
-	return cmd.Output()
+	return cmd
+}
+
+// runClaude は claude を Command で動かし、stdout を返す。
+func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return Command(ctx, configDir, args...).Output()
 }
 
 // Fetch は dir ごとに claude を並行に動かし、claude の Service を返す。
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	if len(p.dirs) == 0 {
-		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; register one with au account add claude <NAME> <DIR>"}
+		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; sign in with au account add claude <NAME>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup
@@ -146,7 +151,7 @@ func (p Provider) account(ctx context.Context, dir string) report.Account {
 
 	// Step 2: ログインしていなければ、/usage を動かさずに返す
 	if !status.LoggedIn {
-		account.Error = "not signed in; run claude with this config dir to sign in"
+		account.Error = "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"
 		return account
 	}
 	if status.Email != "" {
@@ -165,7 +170,7 @@ func (p Provider) account(ctx context.Context, dir string) report.Account {
 		}
 	}
 	if limits == nil {
-		account.Error = "claude /usage showed no plan usage; sign in again with this config dir or update claude"
+		account.Error = "claude /usage showed no plan usage; sign in again with au account add claude <NAME> or with this config dir, or update claude"
 		if err != nil {
 			account.Error = failure("claude /usage", err)
 		}

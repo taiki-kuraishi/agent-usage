@@ -27,7 +27,7 @@ func main() {
 		Use:   "au",
 		Short: "Show the usage of claude, codex, agy and OpenCode Go accounts",
 		Long: "Shows the usage of the claude and codex accounts in the default config dirs\n" +
-			"(only when signed in) and in the dirs registered with au account add,\n" +
+			"(only when signed in) and of those added with au account add,\n" +
 			"of the agy login, and of every OpenCode Go API key registered with au account add opencode-go.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), opts) },

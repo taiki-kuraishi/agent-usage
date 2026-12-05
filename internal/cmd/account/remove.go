@@ -2,6 +2,7 @@ package account
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,11 +13,15 @@ import (
 // newRemoveCmd は登録したアカウントを消す au account remove を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
 // 2. アカウントを消し、登録されていない名前なら、そう返す
-// 3. 消した後の一覧を保存する
+// 3. au が作った dir なら、公式の CLI でログアウトしてから dir を消す
+// 4. 消した後の一覧を保存する
 func newRemoveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:               "remove <PROVIDER> <NAME>",
-		Short:             "Remove a registered account",
+		Use:   "remove <PROVIDER> <NAME>",
+		Short: "Remove a registered account",
+		Long: "Removes a registered account.\n" +
+			"A claude or codex account in the dir au made is signed out with the official CLI (claude auth logout, codex logout),\n" +
+			"and its dir is deleted. A dir registered with DIR is kept.",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeProvider,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -35,11 +40,23 @@ func newRemoveCmd() *cobra.Command {
 			}
 
 			// Step 2: アカウントを消し、登録されていない名前なら、そう返す
+			account := accounts[provider][name]
 			if !accounts.Remove(provider, name) {
 				return fmt.Errorf("no %s account named %s in %s", provider, name, path)
 			}
 
-			// Step 3: 消した後の一覧を保存する
+			// Step 3: au が作った dir なら、公式の CLI でログアウトしてから dir を消す
+			if c, ok := clis[provider]; ok && account.Dir == accountDir(path, provider, name) {
+				defer holdInterrupt()()
+				if err := attach(cmd, c.command(cmd.Context(), account.Dir, c.logout...)); err != nil {
+					return fmt.Errorf("%s sign-out failed, so the account is kept: %w", provider, err)
+				}
+				if err := os.RemoveAll(account.Dir); err != nil {
+					return err
+				}
+			}
+
+			// Step 4: 消した後の一覧を保存する
 			if err := accounts.Save(path); err != nil {
 				return err
 			}
