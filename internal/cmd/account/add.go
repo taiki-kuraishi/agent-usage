@@ -1,13 +1,16 @@
 package account
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
@@ -17,20 +20,25 @@ import (
 
 // newAddCmd はアカウントを登録する au account add を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
-// 2. claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
+// 2. DIR が空か、opencode-go に DIR が付いていれば止まる
 // 3. 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
-// 4. claude と codex は DIR を絶対 path にし、dir でなければ止まる
+// 4. DIR があれば、絶対 path にし、dir でなければ止まる
 // 5. opencode-go は key を読む
-// 6. 同じ名前があれば置き換えて保存する
+// 6. DIR の無い claude と codex は、au の dir で公式の CLI にログインしてもらう
+// 7. 保存の直前に読み直し、同じ名前があれば置き換えて保存する
 func newAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "add <PROVIDER> <NAME> [DIR]",
-		Short: "Register an account, replacing the one with the same name",
+		Short: "Sign in to an account or register its dir, replacing the one with the same name",
 		Long: "Registers an account under NAME (lowercased), replacing the one with the same name.\n" +
-			"claude and codex take the config dir of the account (CLAUDE_CONFIG_DIR, CODEX_HOME) as DIR.\n" +
+			"claude and codex without DIR sign in with the official CLI (claude auth login, codex login --device-auth)\n" +
+			"in a dir au makes at $XDG_CONFIG_HOME/agent-usage/PROVIDER/NAME (~/.config/agent-usage/... when XDG_CONFIG_HOME is unset),\n" +
+			"and are registered once signed in. Adding the same NAME again signs in again in the dir au made.\n" +
+			"claude and codex with DIR register the config dir of the account (CLAUDE_CONFIG_DIR, CODEX_HOME) without signing in.\n" +
 			"opencode-go takes no DIR, and asks for the API key without echo on a terminal and reads it from stdin otherwise.",
-		Example: "  au account add claude work ~/.claude-work\n" +
-			"  au account add codex work ~/.codex-work\n" +
+		Example: "  au account add claude work\n" +
+			"  au account add codex work\n" +
+			"  au account add claude orca ~/.claude-orca\n" +
 			"  au account add opencode-go work",
 		Args: cobra.RangeArgs(2, 3),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
@@ -46,16 +54,16 @@ func newAddCmd() *cobra.Command {
 				return err
 			}
 
-			// Step 2: claude と codex は DIR を、opencode-go は DIR が無いことを確かめる
+			// Step 2: DIR が空か、opencode-go に DIR が付いていれば止まる
 			var dir string
 			if len(args) == 3 {
 				dir = args[2]
 			}
-			switch hasKey := provider == "opencode-go"; {
-			case hasKey && dir != "":
+			switch {
+			case provider == "opencode-go" && dir != "":
 				return errors.New("no DIR for opencode-go; au asks for the API key")
-			case !hasKey && dir == "":
-				return fmt.Errorf("give the config dir of the %s account as DIR", provider)
+			case provider != "opencode-go" && len(args) == 3 && dir == "":
+				return fmt.Errorf("give the config dir of the %s account as DIR, or leave DIR out to sign in", provider)
 			}
 
 			// Step 3: 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
@@ -63,28 +71,39 @@ func newAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			accounts, err := config.Load(path)
-			if err != nil {
+			if _, err := config.Load(path); err != nil {
 				return err
 			}
 
 			var account config.Account
-			if dir != "" {
-				// Step 4: claude と codex は DIR を絶対 path にし、dir でなければ止まる
+			switch {
+			case dir != "":
+				// Step 4: DIR があれば、絶対 path にし、dir でなければ止まる
 				if account.Dir, err = filepath.Abs(dir); err != nil {
 					return err
 				}
 				if info, err := os.Stat(account.Dir); err != nil || !info.IsDir() {
 					return fmt.Errorf("no directory at %s", account.Dir)
 				}
-			} else {
+			case provider == "opencode-go":
 				// Step 5: opencode-go は key を読む
 				if account.Key, err = readKey(cmd); err != nil {
 					return err
 				}
+			default:
+				// Step 6: DIR の無い claude と codex は、au の dir で公式の CLI にログインしてもらう
+				account.Dir = accountDir(path, provider, name)
+				if err := login(cmd, provider, name, account.Dir); err != nil {
+					return err
+				}
 			}
 
-			// Step 6: 同じ名前があれば置き換えて保存する
+			// Step 7: 保存の直前に読み直し、同じ名前があれば置き換えて保存する
+			// ログインは数分かかり得るので、その間に別の au が書いた登録を古い一覧で消さないよう読み直す
+			accounts, err := config.Load(path)
+			if err != nil {
+				return err
+			}
 			accounts.Set(provider, name, account)
 			if err := accounts.Save(path); err != nil {
 				return err
@@ -93,6 +112,47 @@ func newAddCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// login は dir で provider の公式の CLI にログインしてもらい、ログインできたかを確かめる。
+// 前の add の残りや再ログインの dir は消さないよう、失敗したときに消すのは今回作った dir だけにする
+// 1. dir を本人だけが使える権限で用意し、無ければ作る
+// 2. 公式の CLI のログインを、au の入出力につないで動かす
+// 3. ログインできたかを公式の CLI に聞き、できていなければ止まる
+func login(cmd *cobra.Command, provider, name, dir string) (err error) {
+	defer holdInterrupt()()
+	c := clis[provider]
+
+	// Step 1: dir を本人だけが使える権限で用意し、無ければ作る
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return err
+	}
+	err = os.Mkdir(dir, 0o700)
+	if err == nil {
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, os.RemoveAll(dir))
+			}
+		}()
+	} else if !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+
+	// Step 2: 公式の CLI のログインを、au の入出力につないで動かす
+	if err := attach(cmd, c.command(cmd.Context(), dir, c.login...)); err != nil {
+		return fmt.Errorf("%s sign-in failed: %w", provider, err)
+	}
+
+	// Step 3: ログインできたかを公式の CLI に聞き、できていなければ止まる
+	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	defer cancel()
+	if !c.signedIn(c.command(ctx, dir, c.status...).Output()) {
+		return fmt.Errorf("the %s sign-in has not finished; run au account add %s %s again", provider, provider, name)
+	}
+	return nil
 }
 
 // readKey は API key を、terminal なら echo せずに聞き、それ以外は stdin から読む。

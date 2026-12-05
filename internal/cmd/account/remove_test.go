@@ -1,6 +1,7 @@
 package account
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -22,6 +23,77 @@ func TestRemove(t *testing.T) {
 		}
 		if got := load(t, path); !reflect.DeepEqual(got, config.Accounts{}) {
 			t.Errorf("accounts = %+v, want empty", got)
+		}
+	})
+
+	t.Run("au の dir の account は、ログアウトしてから dir を消して登録を外す", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		dir := filepath.Join(filepath.Dir(path), "codex", "work")
+		mkdir(t, dir)
+		save(t, path, config.Accounts{"codex": {"work": {Dir: dir}}})
+		log := fakeCLI(t, "codex", `logout) ;;`)
+
+		// Act
+		_, err := runAccount(t, "", "remove", "codex", "work")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := load(t, path); !reflect.DeepEqual(got, config.Accounts{}) {
+			t.Errorf("accounts = %+v, want empty", got)
+		}
+		if got, want := log(), "logout in "+dir+" key=\n"; got != want {
+			t.Errorf("codex calls =\n%s\nwant\n%s", got, want)
+		}
+		if exists(t, dir) {
+			t.Errorf("%s is kept, want it deleted", dir)
+		}
+	})
+
+	t.Run("外から登録した dir は、登録だけを外して dir を残す", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		left := mkdir(t, t.TempDir())
+		save(t, path, config.Accounts{"claude": {"work": {Dir: filepath.Dir(left)}}})
+
+		// Act
+		_, err := runAccount(t, "", "remove", "claude", "work")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := load(t, path); !reflect.DeepEqual(got, config.Accounts{}) {
+			t.Errorf("accounts = %+v, want empty", got)
+		}
+		if !exists(t, left) {
+			t.Errorf("%s is deleted, want it kept", left)
+		}
+	})
+
+	t.Run("ログアウトが失敗したら、dir と登録を残す", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		dir := filepath.Join(filepath.Dir(path), "claude", "work")
+		left := mkdir(t, dir)
+		accounts := config.Accounts{"claude": {"work": {Dir: dir}}}
+		save(t, path, accounts)
+		fakeCLI(t, "claude", `"auth logout") exit 1 ;;`)
+
+		// Act
+		_, err := runAccount(t, "", "remove", "claude", "work")
+
+		// Assert
+		if got, want := err.Error(), "claude sign-out failed, so the account is kept: exit status 1"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+		if got := load(t, path); !reflect.DeepEqual(got, accounts) {
+			t.Errorf("accounts = %+v, want %+v", got, accounts)
+		}
+		if !exists(t, left) {
+			t.Errorf("%s is deleted, want it kept", left)
 		}
 	})
 
