@@ -29,7 +29,8 @@ func main() {
 		Short: "Show the usage of claude, codex, agy and OpenCode Go accounts",
 		Long: "Shows the usage of every claude and codex account signed in on this machine\n" +
 			"(the default config dirs and the Orca account dirs), of the agy login,\n" +
-			"and of every OpenCode Go API key set as " + opencodego.KeyEnvPrefix + "<NAME>.",
+			"and of every OpenCode Go API key registered with au account add opencode-go\n" +
+			"or set as " + opencodego.KeyEnvPrefix + "<NAME> (the environment variable wins for the same name).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), opts) },
 	}
@@ -38,6 +39,7 @@ func main() {
 	cmd.Flags().StringArrayVar(&opts.claudeDirs, "claude-dir", nil, "also read this claude config dir (CLAUDE_CONFIG_DIR); repeatable")
 	cmd.Flags().StringArrayVar(&opts.codexDirs, "codex-dir", nil, "also read this codex home (CODEX_HOME); repeatable")
 	cmd.MarkFlagsMutuallyExclusive("json", "watch")
+	cmd.AddCommand(newAccountCmd())
 	if err := fang.Execute(context.Background(), cmd); err != nil {
 		os.Exit(1)
 	}
@@ -61,12 +63,20 @@ func run(ctx context.Context, opts options) error {
 	if err != nil {
 		return err
 	}
+	path, err := configPath()
+	if err != nil {
+		return err
+	}
+	c, err := loadConfig(path)
+	if err != nil {
+		return err
+	}
 	orca := orcaDataDirs(home)
 	providers := []usage.Provider{
 		claude.New(home, orca, opts.claudeDirs),
 		codex.New(home, orca, opts.codexDirs),
 		agy.New(),
-		opencodego.New(opencodego.KeysFromEnv(os.Environ())),
+		opencodego.New(opencodeKeys(c["opencode-go"], os.Environ())),
 	}
 
 	// Step 2: --watch なら、画面を開いたまま取り直し続ける

@@ -61,7 +61,7 @@ func New(keys []Key) Provider {
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	keys, url := p.keys, p.url
 	if len(keys) == 0 {
-		return report.Service{Name: "opencode-go", Error: "no API key: set " + KeyEnvPrefix + "<NAME>"}
+		return report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME> or set " + KeyEnvPrefix + "<NAME>"}
 	}
 	accounts := make([]report.Account, len(keys))
 	var wg sync.WaitGroup
