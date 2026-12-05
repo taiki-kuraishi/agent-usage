@@ -28,8 +28,7 @@ func main() {
 		Short: "Show the usage of claude, codex, agy and OpenCode Go accounts",
 		Long: "Shows the usage of the claude and codex accounts in the default config dirs\n" +
 			"(only when signed in) and in the dirs registered with au account add,\n" +
-			"of the agy login, and of every OpenCode Go API key registered with au account add opencode-go\n" +
-			"or set as " + opencodego.KeyEnvPrefix + "<NAME> (the environment variable wins for the same name).",
+			"of the agy login, and of every OpenCode Go API key registered with au account add opencode-go.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), opts) },
 	}
@@ -74,7 +73,7 @@ func run(ctx context.Context, opts options) error {
 		claude.New(home, append(accounts.Dirs("claude"), opts.claudeDirs...)),
 		codex.New(home, append(accounts.Dirs("codex"), opts.codexDirs...)),
 		agy.New(),
-		opencodego.New(opencodego.Keys(accounts.Keys("opencode-go"), os.Environ())),
+		opencodego.New(opencodego.Keys(accounts.Keys("opencode-go"))),
 	}
 
 	// Step 2: --watch なら、画面を開いたまま取り直し続ける

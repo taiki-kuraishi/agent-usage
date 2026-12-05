@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,9 +16,6 @@ import (
 // docs（https://opencode.ai/docs/console/go#usage）に載っている path。opencode-go-usage の zen/go/v1/usage は docs に無い
 const usageURL = "https://opencode.ai/inference/go/v1/usage"
 
-// KeyEnvPrefix は OpenCode Go の key を渡す環境変数の名前の前置き。後ろの部分が key の名前になる。
-const KeyEnvPrefix = "OPENCODE_GO_API_KEY_"
-
 var client = &http.Client{Timeout: 10 * time.Second}
 
 // Key は名前を付けた OpenCode Go の API key。
@@ -28,30 +24,11 @@ type Key struct {
 	Value string
 }
 
-// Keys は登録した key と、KEY=VALUE の並びのうち前置きの付いた環境変数の key を、名前の順に返す。
-// 同じ名前は環境変数の key を使い、file を書き換えずに一度だけ別の key で試せるようにする
-// 1. 登録した key を、名前から引ける形に写す
-// 2. 前置きが付き、名前と値が空でない環境変数だけを、名前を小文字にして上書きする
-// 3. 名前の順に並べる
-func Keys(saved map[string]string, environ []string) []Key {
-	// Step 1: 登録した key を、名前から引ける形に写す
-	byName := map[string]string{}
-	maps.Copy(byName, saved)
-
-	// Step 2: 前置きが付き、名前と値が空でない環境変数だけを、名前を小文字にして上書きする
-	for _, kv := range environ {
-		name, value, _ := strings.Cut(kv, "=")
-		name, ok := strings.CutPrefix(name, KeyEnvPrefix)
-		if !ok || name == "" || value == "" {
-			continue
-		}
-		byName[strings.ToLower(name)] = value
-	}
-
-	// Step 3: 名前の順に並べる
-	keys := make([]Key, 0, len(byName))
-	for _, name := range slices.Sorted(maps.Keys(byName)) {
-		keys = append(keys, Key{Name: name, Value: byName[name]})
+// Keys は登録した key を、名前の順に返す。
+func Keys(saved map[string]string) []Key {
+	keys := make([]Key, 0, len(saved))
+	for _, name := range slices.Sorted(maps.Keys(saved)) {
+		keys = append(keys, Key{Name: name, Value: saved[name]})
 	}
 	return keys
 }
@@ -71,7 +48,7 @@ func New(keys []Key) Provider {
 func (p Provider) Fetch(ctx context.Context) report.Service {
 	keys, url := p.keys, p.url
 	if len(keys) == 0 {
-		return report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME> or set " + KeyEnvPrefix + "<NAME>"}
+		return report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}
 	}
 	accounts := make([]report.Account, len(keys))
 	var wg sync.WaitGroup
