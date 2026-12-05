@@ -113,18 +113,19 @@ func TestProviderFetch(t *testing.T) {
 	})
 }
 
-func TestKeysFromEnv(t *testing.T) {
-	t.Run("前置きの付いた環境変数から、名前を小文字にして名前の順に返す", func(t *testing.T) {
+func TestKeys(t *testing.T) {
+	t.Run("登録した key と前置きの付いた環境変数の key を名前の順に並べ、同じ名前は環境変数の key を使う", func(t *testing.T) {
 		// Arrange
-		environ := []string{"OPENCODE_GO_API_KEY_WORK=key-work", "HOME=/home/user", "OPENCODE_GO_API_KEY_=key-empty-name", "OPENCODE_GO_API_KEY_PERSONAL=key-personal"}
+		saved := map[string]string{"work": "key-saved", "personal": "key-personal"}
+		environ := []string{"OPENCODE_GO_API_KEY_WORK=key-env", "HOME=/home/user", "OPENCODE_GO_API_KEY_=key-empty-name", "OPENCODE_GO_API_KEY_CI=key-ci"}
 
 		// Act
-		keys := KeysFromEnv(environ)
+		keys := Keys(saved, environ)
 
 		// Assert
-		want := []Key{{Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-work"}}
+		want := []Key{{Name: "ci", Value: "key-ci"}, {Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-env"}}
 		if !reflect.DeepEqual(keys, want) {
-			t.Errorf("KeysFromEnv() = %+v, want %+v", keys, want)
+			t.Errorf("Keys() = %+v, want %+v", keys, want)
 		}
 	})
 }
