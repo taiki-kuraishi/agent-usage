@@ -12,7 +12,7 @@ func TestWatchModel(t *testing.T) {
 	t.Run("r で取り直した後は、その後に予約した時刻にだけ取り直す", func(t *testing.T) {
 		// Arrange
 		collects := 0
-		var m tea.Model = newWatchModel(func() report.Report { collects++; return report.Report{} })
+		var m tea.Model = newWatchModel(func() report.Report { collects++; return report.Report{} }, nil)
 		m, _ = m.Update(reportMsg{})
 		m, _ = m.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 		m, _ = m.Update(reportMsg{})

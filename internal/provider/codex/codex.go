@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // requests は codex app-server に、agent-usage の名前で initialize してから account と rate limit を聞く。
@@ -115,6 +116,11 @@ func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, err
 	}
 	stdin.Close()
 	return out, cmd.Wait()
+}
+
+// Layout は dir ごとに、5h・weekly（どちらも無ければ月の上限）の 2 行で並べる。
+func (p Provider) Layout() usage.Layout {
+	return usage.Layout{Service: "codex", Accounts: p.dirs, Rows: 2}
 }
 
 // Fetch は dir ごとに codex app-server を並行に動かし、codex の Service を返す。

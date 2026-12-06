@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // Orca の antigravity の provider（stablyai/orca の src/main/rate-limits/providers/antigravity）と同じ引数にそろえる。
@@ -69,6 +70,14 @@ type envelope struct {
 		} `json:"data"`
 	} `json:"command"`
 }
+
+// Layout は agy の 1 つのログインを、2 つの群（Gemini と Claude・GPT）の 5h・weekly の 4 行で並べる。
+func (p Provider) Layout() usage.Layout {
+	return usage.Layout{Service: "agy", Accounts: []string{accountName}, Rows: 4}
+}
+
+// agy の /usage はアカウントの名前を返さない
+const accountName = "signed-in account"
 
 // Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。
 // 1. 前の /usage が model の turn を使っていたら、動かさずに返す
@@ -141,7 +150,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	}
 
 	// Step 6: quota の群ごとに、使っている枠を並べる
-	account := report.Account{Name: "signed-in account"}
+	account := report.Account{Name: accountName}
 	for _, g := range usage.Command.Data.Groups {
 		for _, b := range g.Buckets {
 			// disabled は上限なしの意味で、空きとして描くと尽きた枠の隣に余裕を作ってしまう
