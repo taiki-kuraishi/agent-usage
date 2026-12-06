@@ -1,7 +1,6 @@
 package view
 
 import (
-	"context"
 	"image/color"
 	"slices"
 	"strings"
@@ -12,22 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
-
-type fakeProvider usage.Layout
-
-func (p fakeProvider) Layout() usage.Layout { return usage.Layout(p) }
-
-func (p fakeProvider) Fetch(context.Context) report.Service { return report.Service{Name: p.Service} }
-
-func shape(s string) []int {
-	var widths []int
-	for line := range strings.SplitSeq(s, "\n") {
-		widths = append(widths, ansi.StringWidth(line))
-	}
-	return widths
-}
 
 func TestRender(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
@@ -35,10 +19,6 @@ func TestRender(t *testing.T) {
 
 	t.Run("失敗したサービスの理由と、ほかのサービスの枠を並べる", func(t *testing.T) {
 		// Arrange
-		providers := []usage.Provider{
-			fakeProvider{Service: "agy", Accounts: []string{"signed-in account"}, Rows: 4},
-			fakeProvider{Service: "opencode-go", Accounts: []string{"work"}, Rows: 3},
-		}
 		r := report.Report{CheckedAt: now, Services: []report.Service{
 			{Name: "agy", Error: "agy not found in PATH"},
 			{Name: "opencode-go", Accounts: []report.Account{
@@ -47,7 +27,7 @@ func TestRender(t *testing.T) {
 		}}
 
 		// Act
-		lines := strings.Split(ansi.Strip(Render(providers, r)), "\n")
+		lines := strings.Split(ansi.Strip(Render(r)), "\n")
 
 		// Assert
 		var got []string
@@ -63,33 +43,35 @@ func TestRender(t *testing.T) {
 		}
 	})
 
-	t.Run("枠の数・失敗の長さ・名前の長さによらず、行の数と幅を Layout で決まる形にする", func(t *testing.T) {
+	t.Run("名前・枠の名前・失敗の理由の長さによらず、全ての行を同じ幅にし、bar を同じ列に置く", func(t *testing.T) {
 		// Arrange
-		providers := []usage.Provider{fakeProvider{Service: "claude", Accounts: []string{"/a", "/b"}, Rows: 3}}
-		window := report.Window{Name: "5h", UsedPercent: 25, ResetsAt: &resetsAt}
-		reports := []report.Report{
-			{CheckedAt: now, Services: []report.Service{{Name: "claude", Accounts: []report.Account{
-				{Name: "/a", Windows: []report.Window{window}},
-				{Name: "/b", Windows: []report.Window{window, window, window}},
-			}}}},
-			{CheckedAt: now, Services: []report.Service{{Name: "claude", Accounts: []report.Account{
-				{Name: strings.Repeat("long-name@example.com ", 5), Plan: "max_5x", Windows: []report.Window{window, window, window, window, window}},
-				{Name: "/b", Error: strings.Repeat("not signed in; sign in with au account add claude <NAME>. ", 6)},
-			}}}},
-			{CheckedAt: now, Services: []report.Service{{Name: "claude", Error: "no signed-in claude config dir found"}}},
-		}
+		r := report.Report{CheckedAt: now, Services: []report.Service{
+			{Name: "claude", Accounts: []report.Account{
+				{Name: strings.Repeat("long-name@example.com ", 5), Plan: "max_5x", Windows: []report.Window{
+					{Name: "5h", UsedPercent: 25, ResetsAt: &resetsAt},
+					{Name: "Claude and GPT models weekly", UsedPercent: 100, ResetsAt: &resetsAt},
+				}},
+				{Name: "/b", Error: strings.Repeat("not signed in; sign in with au account add claude <NAME>. ", 3)},
+			}},
+			{Name: "codex", Error: "no signed-in codex home found"},
+		}}
 
 		// Act
-		var shapes [][]int
-		for _, r := range reports {
-			shapes = append(shapes, shape(Render(providers, r)))
-		}
+		lines := strings.Split(Render(r), "\n")
 
 		// Assert
-		for i, s := range shapes[1:] {
-			if !slices.Equal(s, shapes[0]) {
-				t.Errorf("line widths of report %d = %v, want %v", i+1, s, shapes[0])
+		var widths, bars []int
+		for _, line := range lines {
+			widths = append(widths, ansi.StringWidth(line))
+			if plain := ansi.Strip(line); strings.ContainsAny(plain, "█░") {
+				bars = append(bars, strings.IndexAny(plain, "█░"))
 			}
+		}
+		if slices.Min(widths) != boxWidth || slices.Max(widths) != boxWidth {
+			t.Errorf("line widths = %v, want all %d", widths, boxWidth)
+		}
+		if len(bars) != 2 || bars[0] != bars[1] {
+			t.Errorf("bar columns = %v, want 2 equal columns", bars)
 		}
 	})
 }

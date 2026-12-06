@@ -79,7 +79,7 @@ func run(ctx context.Context, opts options) error {
 	// Step 2: --watch なら、画面を開いたまま取り直し続ける
 	collect := func() report.Report { return usage.Collect(ctx, providers) }
 	if opts.watch {
-		return view.Watch(collect, providers)
+		return view.Watch(collect)
 	}
 
 	// Step 3: usage を集め、--json なら JSON を出して終わる
@@ -91,6 +91,6 @@ func run(ctx context.Context, opts options) error {
 	}
 
 	// Step 4: それ以外は枠と bar の表示を出す
-	_, err = lipgloss.Println(view.Render(providers, r))
+	_, err = lipgloss.Println(view.Render(r))
 	return err
 }

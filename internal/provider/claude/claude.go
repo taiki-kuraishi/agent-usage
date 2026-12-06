@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // /usage の数値は、stream-json の assistant の行の usage_report にだけ構造のまま載る（json の出力は result の文章だけ）。
@@ -88,11 +87,6 @@ func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, e
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return Command(ctx, configDir, args...).Output()
-}
-
-// Layout は dir ごとに、5h・weekly・model ごとの weekly（今の /usage は 1 model）の 3 行で並べる。
-func (p Provider) Layout() usage.Layout {
-	return usage.Layout{Service: "claude", Accounts: p.dirs, Rows: 3}
 }
 
 // Fetch は dir ごとに claude を並行に動かし、claude の Service を返す。

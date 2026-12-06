@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 const (
@@ -29,91 +28,61 @@ var (
 	errorStyle = lipgloss.NewStyle().Foreground(lipgloss.Red)
 )
 
-// Render は Report を providers の Layout の行数と固定の幅に入れ、サービスごとの枠に、枠ごとの bar と使用率・リセットまでの時間を並べた文字列にする。
-func Render(providers []usage.Provider, r report.Report) string {
-	boxes := make([]string, len(providers))
-	for i, p := range providers {
-		boxes[i] = box(p.Layout(), r.Services[i], r.CheckedAt)
+// Render は Report をサービスごとの固定の幅の枠に入れ、枠ごとの bar と使用率・リセットまでの時間を並べた文字列にする。
+func Render(r report.Report) string {
+	boxes := make([]string, len(r.Services))
+	for i, s := range r.Services {
+		boxes[i] = box(s.Name, service(s, r.CheckedAt))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, boxes...) + "\n" + footer("checked at "+r.CheckedAt.Format("15:04:05"))
 }
 
-// box は 1 つのサービスを、Layout で決まる行数の枠にする。
-// 1. サービスごと失敗していれば、account の行の分まで理由を並べる
-// 2. それ以外は account ごとに、名前の行と Rows 行の枠を並べる
-func box(l usage.Layout, s report.Service, now time.Time) string {
-	lines := []string{titleStyle.Render(l.Service)}
-	// Step 1: サービスごと失敗していれば、account の行の分まで理由を並べる
-	if s.Error != "" {
-		height := l.Rows
-		if len(l.Accounts) > 0 {
-			height = len(l.Accounts) * (1 + l.Rows)
-		}
-		lines = append(lines, errorLines(s.Error, 0, height)...)
-	} else {
-		// Step 2: それ以外は account ごとに、名前の行と Rows 行の枠を並べる
-		for _, a := range s.Accounts {
-			lines = append(lines, account(a, l.Rows, now)...)
-		}
-	}
+// box は title と lines を、幅を超える行を … で切って固定の幅の枠にする。
+func box(title string, lines []string) string {
+	lines = append([]string{titleStyle.Render(title)}, lines...)
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")
 	}
 	return boxStyle.Render(lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n")))
 }
 
-// account は名前の行と、rows 行ちょうどの枠か失敗の理由を返す。
-// 1. 失敗していれば、理由を rows 行に折り返す
-// 2. 枠が rows より多ければ、最後の行を残りの数にする
-// 3. 枠が rows より少なければ、空の行で埋める
-func account(a report.Account, rows int, now time.Time) []string {
+// service はサービスの失敗の理由か、account ごとの名前の行と枠の行を返す。
+func service(s report.Service, now time.Time) []string {
+	var lines []string
+	if s.Error != "" {
+		lines = append(lines, errorLines(s.Error, 0)...)
+	}
+	for _, a := range s.Accounts {
+		lines = append(lines, account(a, now)...)
+	}
+	return lines
+}
+
+// account は名前の行と、枠ごとの行か失敗の理由を返す。
+func account(a report.Account, now time.Time) []string {
 	head := nameStyle.Render(a.Name)
 	if a.Plan != "" {
 		head += mutedStyle.Render(" · " + a.Plan)
 	}
-	// Step 1: 失敗していれば、理由を rows 行に折り返す
-	if a.Error != "" {
-		return append([]string{head}, errorLines(a.Error, 2, rows)...)
-	}
-
-	// Step 2: 枠が rows より多ければ、最後の行を残りの数にする
-	windows := a.Windows
-	var more string
-	if len(windows) > rows {
-		windows = windows[:rows-1]
-		more = mutedStyle.Render(fmt.Sprintf("  +%d more", len(a.Windows)-len(windows)))
-	}
-	lines := []string{head}
-	for _, w := range windows {
+	lines := append([]string{head}, errorLines(a.Error, 2)...)
+	for _, w := range a.Windows {
 		line := fmt.Sprintf("  %s %4.0f%%  %s", bar(w.UsedPercent), w.UsedPercent, w.Name)
 		if reset := resetsIn(w.ResetsAt, now); reset != "" {
 			line += mutedStyle.Render(" · " + reset)
 		}
 		lines = append(lines, line)
 	}
-	if more != "" {
-		lines = append(lines, more)
-	}
-
-	// Step 3: 枠が rows より少なければ、空の行で埋める
-	for len(lines) < 1+rows {
-		lines = append(lines, "")
-	}
 	return lines
 }
 
-// errorLines は text を枠の幅で折り返し、ちょうど n 行にする。入りきらなければ最後の行を … で切る。
-func errorLines(text string, indent, n int) []string {
-	wrapped := strings.Split(lipgloss.Wrap(text, width-indent, ""), "\n")
-	if len(wrapped) > n {
-		wrapped[n-1] = ansi.Truncate(wrapped[n-1]+" …", width-indent, "…")
-		wrapped = wrapped[:n]
+// errorLines は text を枠の幅で折り返し、indent だけ字下げした行にする。text が空なら行を返さない。
+func errorLines(text string, indent int) []string {
+	if text == "" {
+		return nil
 	}
-	lines := make([]string, n)
-	for i := range lines {
-		if i < len(wrapped) {
-			lines[i] = errorStyle.PaddingLeft(indent).Render(wrapped[i])
-		}
+	var lines []string
+	for line := range strings.SplitSeq(lipgloss.Wrap(text, width-indent, ""), "\n") {
+		lines = append(lines, errorStyle.PaddingLeft(indent).Render(line))
 	}
 	return lines
 }

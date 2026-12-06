@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // docs（https://opencode.ai/docs/console/go#usage）に載っている path。opencode-go-usage の zen/go/v1/usage は docs に無い
@@ -43,15 +42,6 @@ type Provider struct {
 // New は keys の usage を公式の usage API で取る Provider を返す。
 func New(keys []Key) Provider {
 	return Provider{keys: keys, url: usageURL}
-}
-
-// Layout は key ごとに、5h・weekly・monthly の 3 行で並べる。
-func (p Provider) Layout() usage.Layout {
-	names := make([]string, len(p.keys))
-	for i, k := range p.keys {
-		names[i] = k.Name
-	}
-	return usage.Layout{Service: "opencode-go", Accounts: names, Rows: 3}
 }
 
 // Fetch は key ごとに usage API を並行に呼び、opencode-go の Service を返す。

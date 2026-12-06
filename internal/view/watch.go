@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
-	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // RefreshInterval は対話の表示で usage を取り直す間隔。
@@ -22,15 +21,14 @@ type tickMsg struct{ gen int }
 
 type watchModel struct {
 	collect    func() report.Report
-	providers  []usage.Provider
 	viewport   viewport.Model
 	refreshing bool
 	gen        int
 }
 
 // Watch は Render と同じ表示を画面に出したまま、RefreshInterval ごとと r キーで取り直し、q か Ctrl+C で終わる。
-func Watch(collect func() report.Report, providers []usage.Provider) error {
-	_, err := tea.NewProgram(newWatchModel(collect, providers)).Run()
+func Watch(collect func() report.Report) error {
+	_, err := tea.NewProgram(newWatchModel(collect)).Run()
 	// raw mode の外から届いた SIGINT も、Ctrl+C のキーと同じく正常な終わりにする
 	if errors.Is(err, tea.ErrInterrupted) {
 		return nil
@@ -38,8 +36,8 @@ func Watch(collect func() report.Report, providers []usage.Provider) error {
 	return err
 }
 
-func newWatchModel(collect func() report.Report, providers []usage.Provider) watchModel {
-	m := watchModel{collect: collect, providers: providers, viewport: viewport.New(), refreshing: true}
+func newWatchModel(collect func() report.Report) watchModel {
+	m := watchModel{collect: collect, viewport: viewport.New(), refreshing: true}
 	m.viewport.SetHorizontalStep(8)
 	m.viewport.SetContent("loading usage…")
 	return m
@@ -65,7 +63,7 @@ func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	// Step 1: 取得が終わったら表示を差し替え、次の取り直しを予約する
 	case reportMsg:
-		m.viewport.SetContent(Render(m.providers, report.Report(msg)))
+		m.viewport.SetContent(Render(report.Report(msg)))
 		m.refreshing = false
 		m.gen++
 		gen := m.gen
