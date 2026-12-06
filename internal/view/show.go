@@ -169,11 +169,12 @@ func Show(ctx context.Context, providers []usage.Provider) error {
 }
 
 func newShowModel(providers []usage.Provider, start time.Time) showModel {
+	b := newBoard(providers, start)
 	size := len(providers)
-	for _, p := range providers {
-		size += len(p.Layout().Accounts)
+	for _, s := range b.services {
+		size += len(s.Accounts)
 	}
-	return showModel{board: newBoard(providers, start), updates: make(chan tea.Msg, size)}
+	return showModel{board: b, updates: make(chan tea.Msg, size)}
 }
 
 // fetch は providers を並行に呼び、account とサービスの結果を updates に送り、全て返ったら updates を閉じる。

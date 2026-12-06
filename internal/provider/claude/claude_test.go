@@ -3,10 +3,12 @@ package claude
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +98,27 @@ func TestProviderFetch(t *testing.T) {
 		want := report.Account{Name: "/tmp/empty", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
 		if account := service.Accounts[0]; account.Name != want.Name || account.Error != want.Error {
 			t.Errorf("Fetch() account = %+v, want %+v", account, want)
+		}
+	})
+
+	t.Run("取れた account を、dir の順の番号を付けて done に渡す", func(t *testing.T) {
+		// Arrange
+		provider := Provider{dirs: []string{"/tmp/a", "/tmp/b"}, run: func(context.Context, string, ...string) ([]byte, error) {
+			return []byte(`{"loggedIn":false}`), nil
+		}}
+		var mu sync.Mutex
+		got := map[int]string{}
+
+		// Act
+		provider.Fetch(context.Background(), func(i int, a report.Account) {
+			mu.Lock()
+			defer mu.Unlock()
+			got[i] = a.Name
+		})
+
+		// Assert
+		if want := map[int]string{0: "/tmp/a", 1: "/tmp/b"}; !maps.Equal(got, want) {
+			t.Errorf("done got %v, want %v", got, want)
 		}
 	})
 

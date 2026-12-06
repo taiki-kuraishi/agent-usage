@@ -27,15 +27,50 @@ func (p fakeProvider) Fetch(context.Context, func(int, report.Account)) report.S
 	return report.Service{Name: p.Service}
 }
 
+// blockingProvider は ctx が止められるまで返らない Provider。
+type blockingProvider struct{}
+
+func (blockingProvider) Layout() usage.Layout {
+	return usage.Layout{Service: "claude", Accounts: []string{"/a"}}
+}
+
+func (blockingProvider) Fetch(ctx context.Context, done func(int, report.Account)) report.Service {
+	<-ctx.Done()
+	done(0, report.Account{Name: "/a", Error: ctx.Err().Error()})
+	return report.Service{Name: "claude"}
+}
+
+func TestFetch(t *testing.T) {
+	t.Run("途中で ctx を止めると、取得中の Fetch が返って updates が閉じる", func(t *testing.T) {
+		// Arrange
+		ctx, cancel := context.WithCancel(context.Background())
+		providers := []usage.Provider{blockingProvider{}, blockingProvider{}}
+		m := newShowModel(providers, time.Now())
+		go fetch(ctx, providers, m.updates)
+
+		// Act
+		cancel()
+		var got int
+		for range m.updates {
+			got++
+		}
+
+		// Assert
+		if got != 4 {
+			t.Errorf("updates got %d messages, want 4 (2 accounts and 2 services)", got)
+		}
+	})
+}
+
 func TestShowModel(t *testing.T) {
-	t.Run("決めた時刻の画面が golden と同じで、幅は全ての時刻で同じ、行の数は結果が届いた時刻でだけ変わる", func(t *testing.T) {
+	t.Run("決めた時刻の画面が golden と同じで、幅は全ての時刻で同じ、行の数は結果が届いた時刻でだけ増える", func(t *testing.T) {
 		// Arrange
 		start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 		at := func(d time.Duration) *time.Time { t := start.Add(d); return &t }
 		providers := []usage.Provider{
 			fakeProvider{Service: "claude", Accounts: []string{"/home/me/.claude", "/home/me/work/claude"}},
 			fakeProvider{Service: "codex", Accounts: []string{"/home/me/.codex"}},
-			fakeProvider{Service: "agy", Accounts: []string{"signed-in account"}},
+			fakeProvider{Service: "agy"},
 			fakeProvider{Service: "opencode-go"},
 		}
 		codex := report.Account{Name: "me@example.com", Plan: "pro", Windows: []report.Window{{Name: "weekly", UsedPercent: 40, ResetsAt: at(76 * time.Hour)}}}
@@ -73,8 +108,12 @@ func TestShowModel(t *testing.T) {
 					t.Errorf("frame %d line %d width = %d, want %d", n, i, w, boxWidth)
 				}
 			}
-			if n > 0 && arrivals[n] == nil && strings.Count(f, "\n") != strings.Count(frames[n-1], "\n") {
-				t.Errorf("frame %d has %d lines without a result, frame %d has %d", n, strings.Count(f, "\n"), n-1, strings.Count(frames[n-1], "\n"))
+			if n == 0 {
+				continue
+			}
+			lines, before := strings.Count(f, "\n"), strings.Count(frames[n-1], "\n")
+			if lines < before || (arrivals[n] == nil && lines != before) {
+				t.Errorf("frame %d has %d lines, frame %d has %d (results arrived: %v)", n, lines, n-1, before, arrivals[n] != nil)
 			}
 		}
 		for _, n := range []int{0, 1, 18, 60, 180} {

@@ -54,7 +54,7 @@ type options struct {
 // run は claude・codex・agy・opencode-go の usage を集めて出す。
 // 1. 探す dir と key を決め、サービスごとの provider を作る
 // 2. --watch なら、画面を開いたまま取り直し続ける
-// 3. 出力が端末なら、枠と account の行を先に出し、取れた account から埋める
+// 3. 入力と出力が端末なら、枠と account の行を先に出し、取れた account から埋める
 // 4. usage を集め、--json なら JSON を出して終わる
 // 5. それ以外は、そろった枠と bar の表示を 1 回だけ出す
 func run(ctx context.Context, opts options) error {
@@ -84,8 +84,8 @@ func run(ctx context.Context, opts options) error {
 		return view.Watch(collect)
 	}
 
-	// Step 3: 出力が端末なら、枠と account の行を先に出し、取れた account から埋める
-	if !opts.json && term.IsTerminal(os.Stdout.Fd()) {
+	// Step 3: 入力と出力が端末なら、枠と account の行を先に出し、取れた account から埋める
+	if !opts.json && term.IsTerminal(os.Stdout.Fd()) && term.IsTerminal(os.Stdin.Fd()) {
 		return view.Show(ctx, providers)
 	}
 
