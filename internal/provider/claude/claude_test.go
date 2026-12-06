@@ -64,7 +64,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/home/user/.claude-max", read(t, "testdata/auth-status.json"), read(t, "testdata/usage.jsonl"), &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		account := service.Accounts[0]
@@ -90,7 +90,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/tmp/empty", `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`, "", &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "/tmp/empty", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
@@ -107,7 +107,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/tmp/team", `{"loggedIn":true,"email":"claude2@example.com","subscriptionType":"team","planTier":"other"}`, usage, &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "claude2@example.com", Plan: "team", Error: "claude /usage showed no plan usage; sign in again with au account add claude <NAME> or with this config dir, or update claude"}
@@ -123,7 +123,7 @@ func TestProviderFetch(t *testing.T) {
 		provider.system = "/home/user/.claude"
 
 		// Act
-		provider.Fetch(context.Background())
+		provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		if want := []string{": auth status --json"}; !slices.Equal(calls, want) {

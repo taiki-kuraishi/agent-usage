@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // /usage の数値は、stream-json の assistant の行の usage_report にだけ構造のまま載る（json の出力は result の文章だけ）。
@@ -89,15 +90,20 @@ func runClaude(ctx context.Context, configDir string, args ...string) ([]byte, e
 	return Command(ctx, configDir, args...).Output()
 }
 
-// Fetch は dir ごとに claude を並行に動かし、claude の Service を返す。
-func (p Provider) Fetch(ctx context.Context) report.Service {
+// Layout は dir ごとの account を並べる。
+func (p Provider) Layout() usage.Layout {
+	return usage.Layout{Service: "claude", Accounts: p.dirs}
+}
+
+// Fetch は dir ごとに claude を並行に動かし、取れた account から done に渡して、claude の Service を返す。
+func (p Provider) Fetch(ctx context.Context, done func(int, report.Account)) report.Service {
 	if len(p.dirs) == 0 {
 		return report.Service{Name: "claude", Error: "no signed-in claude config dir found; sign in with au account add claude <NAME>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup
 	for i, dir := range p.dirs {
-		wg.Go(func() { accounts[i] = p.account(ctx, dir) })
+		wg.Go(func() { accounts[i] = p.account(ctx, dir); done(i, accounts[i]) })
 	}
 	wg.Wait()
 	return report.Service{Name: "claude", Accounts: accounts}

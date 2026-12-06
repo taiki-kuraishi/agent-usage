@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // Orca の antigravity の provider（stablyai/orca の src/main/rate-limits/providers/antigravity）と同じ引数にそろえる。
@@ -70,14 +71,22 @@ type envelope struct {
 	} `json:"command"`
 }
 
-// Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。
+// Layout は agy のログインしている 1 つの account を並べる。
+func (p Provider) Layout() usage.Layout {
+	return usage.Layout{Service: "agy", Accounts: []string{accountName}}
+}
+
+// agy の /usage はアカウントの名前を返さない
+const accountName = "signed-in account"
+
+// Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。account は 1 つで Service と同時に届くので、done は呼ばない。
 // 1. 前の /usage が model の turn を使っていたら、動かさずに返す
 // 2. agy が無いか、版が 1.1.11 より古ければ、/usage を動かさずに返す
 // 3. /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
 // 4. quota の行が無く model の turn の跡があれば、以後は動かさない（Orca と同じく、quota を読めた回は止めない）
 // 5. agy のエラーの行か、quota の行が無ければ、失敗として返す
 // 6. quota の群ごとに、使っている枠を並べる
-func (p Provider) Fetch(ctx context.Context) report.Service {
+func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report.Service {
 	service := report.Service{Name: "agy"}
 
 	// Step 1: 前の /usage が model の turn を使っていたら、動かさずに返す
@@ -141,7 +150,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	}
 
 	// Step 6: quota の群ごとに、使っている枠を並べる
-	account := report.Account{Name: "signed-in account"}
+	account := report.Account{Name: accountName}
 	for _, g := range usage.Command.Data.Groups {
 		for _, b := range g.Buckets {
 			// disabled は上限なしの意味で、空きとして描くと尽きた枠の隣に余裕を作ってしまう

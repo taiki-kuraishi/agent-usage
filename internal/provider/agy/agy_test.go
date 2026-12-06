@@ -51,7 +51,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAgy("1.5.23", "update check skipped\n"+string(usage), &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		// 使っていない Claude and GPT models の群は、reset_time が 1970-01-01 なので時刻なしになる
@@ -76,7 +76,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAgy("1.1.10", "", &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Service{Name: "agy", Error: `agy 1.1.11 or newer is needed to read usage without spending quota (found "1.1.10")`}
@@ -89,10 +89,10 @@ func TestProviderFetch(t *testing.T) {
 		// Arrange
 		var calls []string
 		provider := fakeAgy("1.5.23", `{"status":"SUCCESS","conversation_id":"c-1","num_turns":1,"response":"..."}`, &calls)
-		provider.Fetch(context.Background())
+		provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := "stopped: agy ran /usage as a billed model turn; check the agy version"
@@ -107,7 +107,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAgy("1.5.23", `{"status":"ERROR","error":"not signed in"}`, &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		if want := "agy /usage failed: not signed in"; service.Error != want {

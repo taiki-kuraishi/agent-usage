@@ -1,0 +1,96 @@
+package view
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
+)
+
+var update = flag.Bool("update", false, "testdata の golden を今の表示で書き直す")
+
+type fakeProvider usage.Layout
+
+func (p fakeProvider) Layout() usage.Layout { return usage.Layout(p) }
+
+func (p fakeProvider) Fetch(context.Context, func(int, report.Account)) report.Service {
+	return report.Service{Name: p.Service}
+}
+
+func TestShowModel(t *testing.T) {
+	t.Run("決めた時刻の画面が golden と同じで、幅は全ての時刻で同じ、行の数は結果が届いた時刻でだけ変わる", func(t *testing.T) {
+		// Arrange
+		start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+		at := func(d time.Duration) *time.Time { t := start.Add(d); return &t }
+		providers := []usage.Provider{
+			fakeProvider{Service: "claude", Accounts: []string{"/home/me/.claude", "/home/me/work/claude"}},
+			fakeProvider{Service: "codex", Accounts: []string{"/home/me/.codex"}},
+			fakeProvider{Service: "agy", Accounts: []string{"signed-in account"}},
+			fakeProvider{Service: "opencode-go"},
+		}
+		codex := report.Account{Name: "me@example.com", Plan: "pro", Windows: []report.Window{{Name: "weekly", UsedPercent: 40, ResetsAt: at(76 * time.Hour)}}}
+		work := report.Account{Name: "/home/me/work/claude", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
+		me := report.Account{Name: "me@example.com", Plan: "max_5x", Windows: []report.Window{
+			{Name: "5h", UsedPercent: 25, ResetsAt: at(150 * time.Minute)},
+			{Name: "weekly", UsedPercent: 61, ResetsAt: at(98 * time.Hour)},
+			{Name: "opus weekly", UsedPercent: 85, ResetsAt: at(98 * time.Hour)},
+			{Name: "sonnet weekly", UsedPercent: 10, ResetsAt: at(98 * time.Hour)},
+		}}
+		// frame ごとに届く取得の結果
+		arrivals := map[int][]tea.Msg{
+			1:   {serviceMsg{3, report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}}},
+			12:  {accountMsg{1, 0, codex}, serviceMsg{1, report.Service{Name: "codex", Accounts: []report.Account{codex}}}},
+			40:  {accountMsg{0, 1, work}},
+			45:  {serviceMsg{2, report.Service{Name: "agy", Error: "agy not found in PATH"}}},
+			150: {accountMsg{0, 0, me}, serviceMsg{0, report.Service{Name: "claude", Accounts: []report.Account{me, work}}}},
+		}
+		var m tea.Model = newShowModel(providers, start)
+
+		// Act
+		var frames []string
+		for n := range 181 {
+			m, _ = m.Update(frameMsg(start.Add(time.Duration(n) * time.Second / 60)))
+			for _, msg := range arrivals[n] {
+				m, _ = m.Update(msg)
+			}
+			frames = append(frames, ansi.Strip(strings.TrimSuffix(m.View().Content, "\n")))
+		}
+
+		// Assert
+		for n, f := range frames {
+			for i, line := range strings.Split(f, "\n") {
+				if w := ansi.StringWidth(line); w != boxWidth {
+					t.Errorf("frame %d line %d width = %d, want %d", n, i, w, boxWidth)
+				}
+			}
+			if n > 0 && arrivals[n] == nil && strings.Count(f, "\n") != strings.Count(frames[n-1], "\n") {
+				t.Errorf("frame %d has %d lines without a result, frame %d has %d", n, strings.Count(f, "\n"), n-1, strings.Count(frames[n-1], "\n"))
+			}
+		}
+		for _, n := range []int{0, 1, 18, 60, 180} {
+			path := filepath.Join("testdata", fmt.Sprintf("frame-%03d.golden", n))
+			if *update {
+				if err := os.WriteFile(path, []byte(frames[n]), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if frames[n] != string(want) {
+				t.Errorf("frame %d =\n%s\nwant (%s)\n%s", n, frames[n], path, want)
+			}
+		}
+	})
+}
