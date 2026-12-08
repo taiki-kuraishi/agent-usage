@@ -98,25 +98,25 @@ func TestProviderFetch(t *testing.T) {
 		}
 	})
 
-	t.Run("login が無く agy が sign in を促して終わったら、その文を理由として読む", func(t *testing.T) {
+	t.Run("login が無く agy が sign in を促して終わったら、その文を理由にして返す", func(t *testing.T) {
 		// Arrange
 		// 偽の agy は、login が無いときの agy 1.5.25 の usage と同じく、stdout を空にして stderr に Error: の行を書いて終わる
 		bin := t.TempDir()
 		script := "#!/bin/sh\n" +
+			`if [ "$1" = --version ]; then echo 1.5.25; exit 0; fi` + "\n" +
 			`echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2` + "\n" +
 			"exit 1\n"
 		if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		_, err := runAgy(context.Background(), usageArgs...)
 
 		// Act
-		got := reason(err)
+		service := New().Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
-		if want := "Please sign in to view account usage. Launch the CLI without arguments to sign in."; got != want {
-			t.Errorf("reason() = %q, want %q", got, want)
+		if want := "agy usage failed: Please sign in to view account usage. Launch the CLI without arguments to sign in."; service.Error != want {
+			t.Errorf("Fetch() error = %q, want %q", service.Error, want)
 		}
 	})
 }
