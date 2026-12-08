@@ -17,7 +17,6 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/claude"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/codex"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/opencodego"
-	"github.com/taiki-kuraishi/agent-usage/internal/report"
 	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 	"github.com/taiki-kuraishi/agent-usage/internal/view"
 )
@@ -79,9 +78,8 @@ func run(ctx context.Context, opts options) error {
 	}
 
 	// Step 2: --watch なら、画面を開いたまま取り直し続ける
-	collect := func() report.Report { return usage.Collect(ctx, providers) }
 	if opts.watch {
-		return view.Watch(collect)
+		return view.Watch(ctx, providers)
 	}
 
 	// Step 3: 入力と出力が端末なら、枠と account の行を先に出し、取れた account から埋める
@@ -90,7 +88,7 @@ func run(ctx context.Context, opts options) error {
 	}
 
 	// Step 4: usage を集め、--json なら JSON を出して終わる
-	r := collect()
+	r := usage.Collect(ctx, providers)
 	if opts.json {
 		encoder := json.NewEncoder(os.Stdout)
 		encoder.SetIndent("", "  ")
