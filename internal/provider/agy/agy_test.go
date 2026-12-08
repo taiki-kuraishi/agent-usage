@@ -7,17 +7,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
-// fakeAgy は --version に version を、/usage に usage を返し、呼ばれた引数を calls に残す。
+// fakeAgy は --version に version を、usage に usage を返し、呼ばれた引数を calls に残す。
 func fakeAgy(version, usage string, calls *[]string) Provider {
 	return Provider{
-		billed: &atomic.Bool{},
 		run: func(_ context.Context, args ...string) ([]byte, error) {
 			*calls = append(*calls, strings.Join(args, " "))
 			if args[0] == "--version" {
@@ -42,7 +40,7 @@ func describe(windows []report.Window) []string {
 }
 
 func TestProviderFetch(t *testing.T) {
-	t.Run("agy 1.5.23 の /usage の出力から、群ごとの 5h と weekly の枠を返す", func(t *testing.T) {
+	t.Run("agy 1.5.23 の usage の出力から、群ごとの 5h と weekly の枠を返す", func(t *testing.T) {
 		// Arrange
 		usage, err := os.ReadFile("testdata/usage.txt")
 		if err != nil {
@@ -83,22 +81,6 @@ func TestProviderFetch(t *testing.T) {
 		want := report.Service{Name: "agy", Error: `agy 1.5.22 or newer is needed to read usage (found "1.5.21")`}
 		if service.Name != want.Name || service.Error != want.Error || !slices.Equal(calls, []string{"--version"}) {
 			t.Errorf("Fetch() = %+v with calls %q, want %+v with calls [--version]", service, calls, want)
-		}
-	})
-
-	t.Run("/usage が model の turn を使ったら、次の Fetch では agy を動かさない", func(t *testing.T) {
-		// Arrange
-		var calls []string
-		provider := fakeAgy("1.5.23", `{"status":"SUCCESS","conversation_id":"c-1","num_turns":1,"response":"..."}`, &calls)
-		provider.Fetch(context.Background(), func(int, report.Account) {})
-
-		// Act
-		service := provider.Fetch(context.Background(), func(int, report.Account) {})
-
-		// Assert
-		want := "stopped: agy ran /usage as a billed model turn; check the agy version"
-		if service.Error != want {
-			t.Errorf("Fetch() error = %q, want %q", service.Error, want)
 		}
 	})
 

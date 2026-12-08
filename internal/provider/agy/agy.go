@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
@@ -24,18 +23,14 @@ var usageArgs = []string{"usage", "--json"}
 
 var minVersion = [3]int{1, 5, 22}
 
-const billedError = "stopped: agy ran /usage as a billed model turn; check the agy version"
-
-// Provider は agy の CLI の /usage で、agy がログインしているアカウントの quota を読む。
+// Provider は agy の CLI の usage で、agy がログインしているアカウントの quota を読む。
 type Provider struct {
 	run func(ctx context.Context, args ...string) ([]byte, error)
-	// /usage が model の turn を使った後は、--watch で何度も課金しないよう二度と動かさない
-	billed *atomic.Bool
 }
 
 // New は PATH の agy を自動更新なしで動かす Provider を返す。
 func New() Provider {
-	return Provider{run: runAgy, billed: &atomic.Bool{}}
+	return Provider{run: runAgy}
 }
 
 // agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける。
@@ -50,11 +45,9 @@ func runAgy(ctx context.Context, args ...string) ([]byte, error) {
 }
 
 type envelope struct {
-	Status         string `json:"status"`
-	Error          string `json:"error"`
-	ConversationID string `json:"conversation_id"`
-	NumTurns       int    `json:"num_turns"`
-	Command        *struct {
+	Status  string `json:"status"`
+	Error   string `json:"error"`
+	Command *struct {
 		Name string `json:"name"`
 		Data *struct {
 			Groups []struct {
@@ -71,28 +64,20 @@ type envelope struct {
 	} `json:"command"`
 }
 
-// Layout は agy を、account の名前を出さずに並べる。agy の /usage はアカウントの名前を返さず、失敗するとサービスの理由の 1 行になる
+// Layout は agy を、account の名前を出さずに並べる。agy の usage はアカウントの名前を返さず、失敗するとサービスの理由の 1 行になる
 func (p Provider) Layout() usage.Layout {
 	return usage.Layout{Service: "agy"}
 }
 
-// Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。account は Service と同時にしか分からないので、done は呼ばない。
-// 1. 前の /usage が model の turn を使っていたら、動かさずに返す
-// 2. agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
-// 3. /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
-// 4. quota の行が無く model の turn の跡があれば、以後は動かさない（Orca と同じく、quota を読めた回は止めない）
-// 5. agy のエラーの行か、quota の行が無ければ、失敗として返す
-// 6. quota の群ごとに、使っている枠を並べる
+// Fetch は agy の版を確かめてから usage を動かし、agy の Service を返す。account は Service と同時にしか分からないので、done は呼ばない。
+// 1. agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
+// 2. usage の出力から、quota とエラーの JSON の行を探す
+// 3. agy のエラーの行か、quota の行が無ければ、失敗として返す
+// 4. quota の群ごとに、使っている枠を並べる
 func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report.Service {
 	service := report.Service{Name: "agy"}
 
-	// Step 1: 前の /usage が model の turn を使っていたら、動かさずに返す
-	if p.billed.Load() {
-		service.Error = billedError
-		return service
-	}
-
-	// Step 2: agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
+	// Step 1: agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
 	out, err := p.run(ctx, "--version")
 	if errors.Is(err, exec.ErrNotFound) {
 		service.Error = "agy not found in PATH"
@@ -108,16 +93,14 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 		return service
 	}
 
-	// Step 3: /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
+	// Step 2: usage の出力から、quota とエラーの JSON の行を探す
 	out, runErr := p.run(ctx, usageArgs...)
 	var usage, failure *envelope
-	var turned bool
 	for line := range bytes.Lines(out) {
 		var e envelope
 		if json.Unmarshal(bytes.TrimSpace(line), &e) != nil {
 			continue
 		}
-		turned = turned || e.NumTurns > 0 || e.ConversationID != ""
 		switch {
 		case e.Status == "SUCCESS" && e.Command != nil && e.Command.Name == "usage" && e.Command.Data != nil:
 			usage = &e
@@ -126,14 +109,7 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 		}
 	}
 
-	// Step 4: quota の行が無く model の turn の跡があれば、以後は動かさない
-	if usage == nil && turned {
-		p.billed.Store(true)
-		service.Error = billedError
-		return service
-	}
-
-	// Step 5: agy のエラーの行か、quota の行が無ければ、失敗として返す
+	// Step 3: agy のエラーの行か、quota の行が無ければ、失敗として返す
 	switch {
 	case usage == nil && failure != nil:
 		service.Error = "agy usage failed: " + failure.Error
@@ -146,7 +122,7 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 		return service
 	}
 
-	// Step 6: quota の群ごとに、使っている枠を並べる
+	// Step 4: quota の群ごとに、使っている枠を並べる
 	account := report.Account{Name: "signed-in account"}
 	for _, g := range usage.Command.Data.Groups {
 		for _, b := range g.Buckets {
