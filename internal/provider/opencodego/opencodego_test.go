@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestProviderFetch(t *testing.T) {
 		keys := []Key{{Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-work"}}
 
 		// Act
-		service := Provider{keys: keys, url: url}.Fetch(context.Background())
+		service := Provider{keys: keys, url: url}.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Service{Name: "opencode-go", Accounts: []report.Account{
@@ -74,12 +75,33 @@ func TestProviderFetch(t *testing.T) {
 		}
 	})
 
+	t.Run("取れた account を、key の順の番号を付けて done に渡す", func(t *testing.T) {
+		// Arrange
+		url := server(t, respond(http.StatusUnauthorized, ""))
+		keys := []Key{{Name: "personal", Value: "key-personal"}, {Name: "work", Value: "key-work"}}
+		var mu sync.Mutex
+		got := map[int]string{}
+
+		// Act
+		Provider{keys: keys, url: url}.Fetch(context.Background(), func(i int, a report.Account) {
+			mu.Lock()
+			defer mu.Unlock()
+			got[i] = a.Name
+		})
+
+		// Assert
+		want := map[int]string{0: "personal", 1: "work"}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("done got %v, want %v", got, want)
+		}
+	})
+
 	t.Run("403 は Go の契約が無いと返す", func(t *testing.T) {
 		// Arrange
 		url := server(t, respond(http.StatusForbidden, `{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}`))
 
 		// Act
-		service := Provider{keys: []Key{{Name: "work", Value: "key"}}, url: url}.Fetch(context.Background())
+		service := Provider{keys: []Key{{Name: "work", Value: "key"}}, url: url}.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		if got, want := service.Accounts[0].Error, "no OpenCode Go subscription for this key (HTTP 403)"; got != want {
@@ -92,7 +114,7 @@ func TestProviderFetch(t *testing.T) {
 		url := server(t, respond(http.StatusOK, `{"usage":{"rolling":{"status":"ok","percent":1,"resetsAt":"2026-11-21T15:00:00.000Z"}}}`))
 
 		// Act
-		service := Provider{keys: []Key{{Name: "work", Value: "key"}}, url: url}.Fetch(context.Background())
+		service := Provider{keys: []Key{{Name: "work", Value: "key"}}, url: url}.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "work", Error: "unexpected response from opencode.ai: no weekly usage"}
@@ -103,7 +125,7 @@ func TestProviderFetch(t *testing.T) {
 
 	t.Run("key が無いと、渡し方を返す", func(t *testing.T) {
 		// Act
-		service := Provider{keys: nil, url: "http://127.0.0.1:0"}.Fetch(context.Background())
+		service := Provider{keys: nil, url: "http://127.0.0.1:0"}.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}

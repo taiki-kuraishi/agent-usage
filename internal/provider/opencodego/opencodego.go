@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // docs（https://opencode.ai/docs/console/go#usage）に載っている path。opencode-go-usage の zen/go/v1/usage は docs に無い
@@ -44,8 +45,17 @@ func New(keys []Key) Provider {
 	return Provider{keys: keys, url: usageURL}
 }
 
-// Fetch は key ごとに usage API を並行に呼び、opencode-go の Service を返す。
-func (p Provider) Fetch(ctx context.Context) report.Service {
+// Layout は key ごとの account を、key の名前で並べる。
+func (p Provider) Layout() usage.Layout {
+	names := make([]string, len(p.keys))
+	for i, k := range p.keys {
+		names[i] = k.Name
+	}
+	return usage.Layout{Service: "opencode-go", Accounts: names}
+}
+
+// Fetch は key ごとに usage API を並行に呼び、取れた account から done に渡して、opencode-go の Service を返す。
+func (p Provider) Fetch(ctx context.Context, done func(int, report.Account)) report.Service {
 	keys, url := p.keys, p.url
 	if len(keys) == 0 {
 		return report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}
@@ -53,7 +63,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	accounts := make([]report.Account, len(keys))
 	var wg sync.WaitGroup
 	for i, key := range keys {
-		wg.Go(func() { accounts[i] = account(ctx, url, key) })
+		wg.Go(func() { accounts[i] = account(ctx, url, key); done(i, accounts[i]) })
 	}
 	wg.Wait()
 	return report.Service{Name: "opencode-go", Accounts: accounts}

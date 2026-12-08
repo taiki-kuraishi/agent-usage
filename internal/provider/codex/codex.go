@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
+	"github.com/taiki-kuraishi/agent-usage/internal/usage"
 )
 
 // requests は codex app-server に、agent-usage の名前で initialize してから account と rate limit を聞く。
@@ -117,15 +118,20 @@ func runAppServer(ctx context.Context, dir string, requests []byte) ([]byte, err
 	return out, cmd.Wait()
 }
 
-// Fetch は dir ごとに codex app-server を並行に動かし、codex の Service を返す。
-func (p Provider) Fetch(ctx context.Context) report.Service {
+// Layout は dir ごとの account を並べる。
+func (p Provider) Layout() usage.Layout {
+	return usage.Layout{Service: "codex", Accounts: p.dirs}
+}
+
+// Fetch は dir ごとに codex app-server を並行に動かし、取れた account から done に渡して、codex の Service を返す。
+func (p Provider) Fetch(ctx context.Context, done func(int, report.Account)) report.Service {
 	if len(p.dirs) == 0 {
 		return report.Service{Name: "codex", Error: "no signed-in codex home found; sign in with au account add codex <NAME>"}
 	}
 	accounts := make([]report.Account, len(p.dirs))
 	var wg sync.WaitGroup
 	for i, dir := range p.dirs {
-		wg.Go(func() { accounts[i] = p.account(ctx, dir) })
+		wg.Go(func() { accounts[i] = p.account(ctx, dir); done(i, accounts[i]) })
 	}
 	wg.Wait()
 	return report.Service{Name: "codex", Accounts: accounts}
