@@ -12,7 +12,7 @@ import (
 )
 
 func TestWatchModel(t *testing.T) {
-	t.Run("最初の取得の画面が golden と同じで、画面の行の数と各行の幅は全ての時刻で同じ", func(t *testing.T) {
+	t.Run("最初の取得の画面が golden と同じで、画面の行の数と、案内の行を除く各行の幅は全ての時刻で同じ", func(t *testing.T) {
 		// Arrange
 		start, providers, arrivals := scenario()
 		var m tea.Model = newWatchModel(func() report.Report { return report.Report{} }, providers, start)

@@ -22,7 +22,7 @@ type reportMsg report.Report
 type tickMsg struct{ gen int }
 
 type watchModel struct {
-	// 最初の取得は、Show と同じく account の行を先に出し、取れたものから埋める
+	// 最初の取得の途中の表示は、そろった report からは作れないので、取得中の account を持つ showModel を使う
 	first      showModel
 	collect    func() report.Report
 	viewport   viewport.Model
@@ -65,7 +65,7 @@ func (m watchModel) fetch() tea.Cmd {
 }
 
 // Update は最初の取得の途中・取得の結果・予約した取り直し・キーの操作・端末の大きさを受ける。
-// 1. 最初の取得の時刻と結果は Show と同じく表示に入れ、そろったら次の取り直しを予約する
+// 1. 最初の取得が終わっていれば何もせず、取得中なら時刻と結果を表示に入れて、そろったら次の取り直しを予約する
 // 2. 取得が終わったら表示を差し替え、次の取り直しを予約する
 // 3. 最新の予約の時刻になったら取り直す
 // 4. q と Ctrl+C は終わり、r は取得中でなければすぐ取り直す
@@ -73,7 +73,7 @@ func (m watchModel) fetch() tea.Cmd {
 // 6. それ以外のキーは、画面に収まらない表示のスクロールに使う
 func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	// Step 1: 最初の取得の時刻と結果は Show と同じく表示に入れ、そろったら次の取り直しを予約する
+	// Step 1: 最初の取得が終わっていれば何もせず、取得中なら時刻と結果を表示に入れて、そろったら次の取り直しを予約する
 	case frameMsg, accountMsg, serviceMsg:
 		if !m.first.loading() {
 			return m, nil
