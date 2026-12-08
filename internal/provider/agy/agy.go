@@ -18,12 +18,10 @@ import (
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
-// Orca の antigravity の provider（stablyai/orca の src/main/rate-limits/providers/antigravity）と同じ引数にそろえる。
-// --disable-slash-commands を付けると、agy は /usage を課金される prompt として送る。
-var usageArgs = []string{"-p", "/usage", "--output-format", "json", "--print-timeout", "20s"}
+// Orca と同じ -p /usage は、login が切れていると browser の OAuth を始めて待つ。usage の subcommand は sign in を促す文を出して終わる
+var usageArgs = []string{"usage", "--json"}
 
-// agy の changelog によると、1.1.11 より前の版は print mode の /usage で model の turn を使う
-var minVersion = [3]int{1, 1, 11}
+var minVersion = [3]int{1, 5, 22}
 
 const billedError = "stopped: agy ran /usage as a billed model turn; check the agy version"
 
@@ -39,12 +37,14 @@ func New() Provider {
 	return Provider{run: runAgy, billed: &atomic.Bool{}}
 }
 
-// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
+// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける。
+// agy は stdin が端末か /dev/null だと、login が切れたときに browser を開いて待つので、空の pipe を渡す
 func runAgy(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	cmd.Env = append(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	cmd.Stdin = strings.NewReader("")
 	return cmd.Output()
 }
 
@@ -72,7 +72,7 @@ type envelope struct {
 
 // Fetch は agy の版を確かめてから /usage を動かし、agy の Service を返す。
 // 1. 前の /usage が model の turn を使っていたら、動かさずに返す
-// 2. agy が無いか、版が 1.1.11 より古ければ、/usage を動かさずに返す
+// 2. agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
 // 3. /usage の出力から、quota・エラー・model の turn の跡の JSON の行を探す
 // 4. quota の行が無く model の turn の跡があれば、以後は動かさない（Orca と同じく、quota を読めた回は止めない）
 // 5. agy のエラーの行か、quota の行が無ければ、失敗として返す
@@ -86,7 +86,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 		return service
 	}
 
-	// Step 2: agy が無いか、版が 1.1.11 より古ければ、/usage を動かさずに返す
+	// Step 2: agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
 	out, err := p.run(ctx, "--version")
 	if errors.Is(err, exec.ErrNotFound) {
 		service.Error = "agy not found in PATH"
@@ -98,7 +98,7 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	}
 	version := strings.TrimSpace(string(out))
 	if !supported(version) {
-		service.Error = fmt.Sprintf("agy %d.%d.%d or newer is needed to read usage without spending quota (found %q)", minVersion[0], minVersion[1], minVersion[2], version)
+		service.Error = fmt.Sprintf("agy %d.%d.%d or newer is needed to read usage (found %q)", minVersion[0], minVersion[1], minVersion[2], version)
 		return service
 	}
 
@@ -130,13 +130,13 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	// Step 5: agy のエラーの行か、quota の行が無ければ、失敗として返す
 	switch {
 	case usage == nil && failure != nil:
-		service.Error = "agy /usage failed: " + failure.Error
+		service.Error = "agy usage failed: " + failure.Error
 		return service
 	case usage == nil && runErr != nil:
-		service.Error = fmt.Sprintf("agy /usage failed: %v", runErr)
+		service.Error = "agy usage failed: " + reason(runErr)
 		return service
 	case usage == nil:
-		service.Error = "unexpected output from agy /usage: no usage line"
+		service.Error = "unexpected output from agy usage: no usage line"
 		return service
 	}
 
@@ -159,6 +159,19 @@ func (p Provider) Fetch(ctx context.Context) report.Service {
 	}
 	service.Accounts = []report.Account{account}
 	return service
+}
+
+// reason は agy が失敗した理由を返す。agy は sign in を促す文などを stderr の Error: の行に書き、無ければ終了の状態を返す
+func reason(err error) string {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		for line := range bytes.Lines(exit.Stderr) {
+			if message, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("Error: ")); ok {
+				return string(message)
+			}
+		}
+	}
+	return err.Error()
 }
 
 // windowName は agy の枠の長さを、ほかのサービスと同じ 5h・weekly の名前にする。知らない長さは agy の名前のまま出す
