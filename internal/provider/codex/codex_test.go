@@ -55,7 +55,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAppServer(string(out), &sent)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		account := service.Accounts[0]
@@ -78,7 +78,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAppServer(answers(chatgpt, `"result":{"rateLimits":{"primary":null,"secondary":null,"individualLimit":{"limit":"100","used":"60","remainingPercent":40,"resetsAt":1798761600}}}`), &sent)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := []string{"monthly 60 2027-01-01T00:00:00Z"}
@@ -95,7 +95,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAppServer(answers(chatgpt, `"error":{"code":-32603,"message":"`+message+`"}`), &sent)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "codex1@example.com", Error: "ChatGPT sign-in expired or revoked; sign in again with au account add codex <NAME>, or run codex login with this home"}
@@ -110,7 +110,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeAppServer(answers(`{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}`, `"error":{"code":-32600,"message":"chatgpt authentication required to read rate limits"}`), &sent)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "/home/user/.codex", Error: "signed in with apiKey, not ChatGPT; only ChatGPT sign-ins have usage limits"}

@@ -3,10 +3,12 @@ package claude
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,7 +66,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/home/user/.claude-max", read(t, "testdata/auth-status.json"), read(t, "testdata/usage.jsonl"), &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		account := service.Accounts[0]
@@ -90,12 +92,33 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/tmp/empty", `{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}`, "", &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "/tmp/empty", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
 		if account := service.Accounts[0]; account.Name != want.Name || account.Error != want.Error {
 			t.Errorf("Fetch() account = %+v, want %+v", account, want)
+		}
+	})
+
+	t.Run("取れた account を、dir の順の番号を付けて done に渡す", func(t *testing.T) {
+		// Arrange
+		provider := Provider{dirs: []string{"/tmp/a", "/tmp/b"}, run: func(context.Context, string, ...string) ([]byte, error) {
+			return []byte(`{"loggedIn":false}`), nil
+		}}
+		var mu sync.Mutex
+		got := map[int]string{}
+
+		// Act
+		provider.Fetch(context.Background(), func(i int, a report.Account) {
+			mu.Lock()
+			defer mu.Unlock()
+			got[i] = a.Name
+		})
+
+		// Assert
+		if want := map[int]string{0: "/tmp/a", 1: "/tmp/b"}; !maps.Equal(got, want) {
+			t.Errorf("done got %v, want %v", got, want)
 		}
 	})
 
@@ -107,7 +130,7 @@ func TestProviderFetch(t *testing.T) {
 		provider := fakeClaude("/tmp/team", `{"loggedIn":true,"email":"claude2@example.com","subscriptionType":"team","planTier":"other"}`, usage, &calls)
 
 		// Act
-		service := provider.Fetch(context.Background())
+		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		want := report.Account{Name: "claude2@example.com", Plan: "team", Error: "claude /usage showed no plan usage; sign in again with au account add claude <NAME> or with this config dir, or update claude"}
@@ -123,7 +146,7 @@ func TestProviderFetch(t *testing.T) {
 		provider.system = "/home/user/.claude"
 
 		// Act
-		provider.Fetch(context.Background())
+		provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
 		if want := []string{": auth status --json"}; !slices.Equal(calls, want) {
