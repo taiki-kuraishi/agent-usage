@@ -33,14 +33,12 @@ func New() Provider {
 	return Provider{run: runAgy}
 }
 
-// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける。
-// agy は stdin が端末か /dev/null だと、login が切れたときに browser を開いて待つので、空の pipe を渡す
+// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
 func runAgy(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "agy", args...)
 	cmd.Env = append(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE=true")
-	cmd.Stdin = strings.NewReader("")
 	return cmd.Output()
 }
 
