@@ -62,44 +62,74 @@ func TestFetch(t *testing.T) {
 	})
 }
 
+// scenario は 4 つのサービスの取得の筋書きと、frame ごとに届く取得の結果を返す。
+func scenario() (time.Time, []usage.Provider, map[int][]tea.Msg) {
+	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) *time.Time { t := start.Add(d); return &t }
+	providers := []usage.Provider{
+		fakeProvider{Service: "claude", Accounts: []string{"/home/me/.claude", "/home/me/work/claude"}},
+		fakeProvider{Service: "codex", Accounts: []string{"/home/me/.codex"}},
+		fakeProvider{Service: "agy"},
+		fakeProvider{Service: "opencode-go"},
+	}
+	codex := report.Account{Name: "me@example.com", Plan: "pro", Windows: []report.Window{{Name: "weekly", UsedPercent: 40, ResetsAt: at(76 * time.Hour)}}}
+	work := report.Account{Name: "/home/me/work/claude", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
+	me := report.Account{Name: "me@example.com", Plan: "max_5x", Windows: []report.Window{
+		{Name: "5h", UsedPercent: 25, ResetsAt: at(150 * time.Minute)},
+		{Name: "weekly", UsedPercent: 61, ResetsAt: at(98 * time.Hour)},
+		{Name: "opus weekly", UsedPercent: 85, ResetsAt: at(98 * time.Hour)},
+		{Name: "sonnet weekly", UsedPercent: 10, ResetsAt: at(98 * time.Hour)},
+	}}
+	arrivals := map[int][]tea.Msg{
+		1:   {serviceMsg{3, report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}}},
+		12:  {accountMsg{1, 0, codex}, serviceMsg{1, report.Service{Name: "codex", Accounts: []report.Account{codex}}}},
+		40:  {accountMsg{0, 1, work}},
+		45:  {serviceMsg{2, report.Service{Name: "agy", Error: "agy not found in PATH"}}},
+		150: {accountMsg{0, 0, me}, serviceMsg{0, report.Service{Name: "claude", Accounts: []report.Account{me, work}}}},
+	}
+	return start, providers, arrivals
+}
+
+// play は m を 0〜180 frame まで 1/60 秒ずつ進め、frame ごとに arrivals の結果を渡し、各 frame の画面を文字で返す。
+func play(m tea.Model, start time.Time, arrivals map[int][]tea.Msg) []string {
+	var frames []string
+	for n := range 181 {
+		m, _ = m.Update(frameMsg(start.Add(time.Duration(n) * time.Second / 60)))
+		for _, msg := range arrivals[n] {
+			m, _ = m.Update(msg)
+		}
+		frames = append(frames, ansi.Strip(strings.TrimSuffix(m.View().Content, "\n")))
+	}
+	return frames
+}
+
+// golden は 0・1・18・60・180 frame の画面を testdata/<prefix>-<frame>.golden と比べる。-update なら書き直す。
+func golden(t *testing.T, prefix string, frames []string) {
+	t.Helper()
+	for _, n := range []int{0, 1, 18, 60, 180} {
+		path := filepath.Join("testdata", fmt.Sprintf("%s-%03d.golden", prefix, n))
+		if *update {
+			if err := os.WriteFile(path, []byte(frames[n]), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if frames[n] != string(want) {
+			t.Errorf("frame %d =\n%s\nwant (%s)\n%s", n, frames[n], path, want)
+		}
+	}
+}
+
 func TestShowModel(t *testing.T) {
 	t.Run("決めた時刻の画面が golden と同じで、幅は全ての時刻で同じ、行の数は結果が届いた時刻でだけ増える", func(t *testing.T) {
 		// Arrange
-		start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-		at := func(d time.Duration) *time.Time { t := start.Add(d); return &t }
-		providers := []usage.Provider{
-			fakeProvider{Service: "claude", Accounts: []string{"/home/me/.claude", "/home/me/work/claude"}},
-			fakeProvider{Service: "codex", Accounts: []string{"/home/me/.codex"}},
-			fakeProvider{Service: "agy"},
-			fakeProvider{Service: "opencode-go"},
-		}
-		codex := report.Account{Name: "me@example.com", Plan: "pro", Windows: []report.Window{{Name: "weekly", UsedPercent: 40, ResetsAt: at(76 * time.Hour)}}}
-		work := report.Account{Name: "/home/me/work/claude", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
-		me := report.Account{Name: "me@example.com", Plan: "max_5x", Windows: []report.Window{
-			{Name: "5h", UsedPercent: 25, ResetsAt: at(150 * time.Minute)},
-			{Name: "weekly", UsedPercent: 61, ResetsAt: at(98 * time.Hour)},
-			{Name: "opus weekly", UsedPercent: 85, ResetsAt: at(98 * time.Hour)},
-			{Name: "sonnet weekly", UsedPercent: 10, ResetsAt: at(98 * time.Hour)},
-		}}
-		// frame ごとに届く取得の結果
-		arrivals := map[int][]tea.Msg{
-			1:   {serviceMsg{3, report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}}},
-			12:  {accountMsg{1, 0, codex}, serviceMsg{1, report.Service{Name: "codex", Accounts: []report.Account{codex}}}},
-			40:  {accountMsg{0, 1, work}},
-			45:  {serviceMsg{2, report.Service{Name: "agy", Error: "agy not found in PATH"}}},
-			150: {accountMsg{0, 0, me}, serviceMsg{0, report.Service{Name: "claude", Accounts: []report.Account{me, work}}}},
-		}
-		var m tea.Model = newShowModel(providers, start)
+		start, providers, arrivals := scenario()
 
 		// Act
-		var frames []string
-		for n := range 181 {
-			m, _ = m.Update(frameMsg(start.Add(time.Duration(n) * time.Second / 60)))
-			for _, msg := range arrivals[n] {
-				m, _ = m.Update(msg)
-			}
-			frames = append(frames, ansi.Strip(strings.TrimSuffix(m.View().Content, "\n")))
-		}
+		frames := play(newShowModel(providers, start), start, arrivals)
 
 		// Assert
 		for n, f := range frames {
@@ -116,20 +146,6 @@ func TestShowModel(t *testing.T) {
 				t.Errorf("frame %d has %d lines, frame %d has %d (results arrived: %v)", n, lines, n-1, before, arrivals[n] != nil)
 			}
 		}
-		for _, n := range []int{0, 1, 18, 60, 180} {
-			path := filepath.Join("testdata", fmt.Sprintf("frame-%03d.golden", n))
-			if *update {
-				if err := os.WriteFile(path, []byte(frames[n]), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			want, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if frames[n] != string(want) {
-				t.Errorf("frame %d =\n%s\nwant (%s)\n%s", n, frames[n], path, want)
-			}
-		}
+		golden(t, "frame", frames)
 	})
 }
