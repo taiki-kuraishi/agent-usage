@@ -1,6 +1,7 @@
 package account
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -107,6 +108,50 @@ func TestRemove(t *testing.T) {
 		// Assert
 		if got, want := err.Error(), "no opencode-go account named work in "+path; got != want {
 			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestRemoveCompletion(t *testing.T) {
+	t.Run("2 つ目の引数に、その provider で登録した名前だけを名前の順に補完する", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		save(t, path, config.Accounts{
+			"codex":       {"work": {Dir: "/w"}, "home": {Dir: "/h"}},
+			"opencode-go": {"other": {Key: "key-other"}},
+		})
+
+		// Act
+		out, err := runAccount(t, "", "__complete", "remove", "codex", "")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "home\nwork\n:4\n"; out != want {
+			t.Errorf("completion =\n%s\nwant\n%s", out, want)
+		}
+	})
+
+	t.Run("一覧が壊れていれば、エラーを出さずに何も補完しない", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		// Act
+		out, err := runAccount(t, "", "__complete", "remove", "codex", "")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := ":4\n"; out != want {
+			t.Errorf("completion =\n%s\nwant\n%s", out, want)
 		}
 	})
 }

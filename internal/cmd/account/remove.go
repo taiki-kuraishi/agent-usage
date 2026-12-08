@@ -2,7 +2,9 @@ package account
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -23,7 +25,7 @@ func newRemoveCmd() *cobra.Command {
 			"A claude or codex account in the dir au made is signed out with the official CLI (claude auth logout, codex logout),\n" +
 			"and its dir is deleted. A dir registered with DIR is kept.",
 		Args:              cobra.ExactArgs(2),
-		ValidArgsFunction: completeProvider,
+		ValidArgsFunction: completeRegistered,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Step 1: provider と名前を確かめ、名前は小文字にする
 			provider, name := args[0], strings.ToLower(args[1])
@@ -64,4 +66,21 @@ func newRemoveCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// completeRegistered は 1 つ目の引数に provider を、2 つ目にその provider で登録した名前を補完する。
+// 一覧が読めないときは補完を出さない（Tab でエラーを出さない）
+func completeRegistered(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	if len(args) != 1 {
+		return completeProvider(cmd, args, toComplete)
+	}
+	path, err := config.Path()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	accounts, err := config.Load(path)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return slices.Sorted(maps.Keys(accounts[args[0]])), cobra.ShellCompDirectiveNoFileComp
 }
