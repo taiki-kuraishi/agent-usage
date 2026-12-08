@@ -7,17 +7,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
 )
 
-// fakeAgy は --version に version を、/usage に usage を返し、呼ばれた引数を calls に残す。
+// fakeAgy は --version に version を、usage に usage を返し、呼ばれた引数を calls に残す。
 func fakeAgy(version, usage string, calls *[]string) Provider {
 	return Provider{
-		billed: &atomic.Bool{},
 		run: func(_ context.Context, args ...string) ([]byte, error) {
 			*calls = append(*calls, strings.Join(args, " "))
 			if args[0] == "--version" {
@@ -42,7 +40,7 @@ func describe(windows []report.Window) []string {
 }
 
 func TestProviderFetch(t *testing.T) {
-	t.Run("agy 1.5.23 の /usage の出力から、群ごとの 5h と weekly の枠を返す", func(t *testing.T) {
+	t.Run("agy 1.5.23 の usage の出力から、群ごとの 5h と weekly の枠を返す", func(t *testing.T) {
 		// Arrange
 		usage, err := os.ReadFile("testdata/usage.txt")
 		if err != nil {
@@ -86,22 +84,6 @@ func TestProviderFetch(t *testing.T) {
 		}
 	})
 
-	t.Run("/usage が model の turn を使ったら、次の Fetch では agy を動かさない", func(t *testing.T) {
-		// Arrange
-		var calls []string
-		provider := fakeAgy("1.5.23", `{"status":"SUCCESS","conversation_id":"c-1","num_turns":1,"response":"..."}`, &calls)
-		provider.Fetch(context.Background(), func(int, report.Account) {})
-
-		// Act
-		service := provider.Fetch(context.Background(), func(int, report.Account) {})
-
-		// Assert
-		want := "stopped: agy ran /usage as a billed model turn; check the agy version"
-		if service.Error != want {
-			t.Errorf("Fetch() error = %q, want %q", service.Error, want)
-		}
-	})
-
 	t.Run("agy のエラーの行を、そのまま理由にして返す", func(t *testing.T) {
 		// Arrange
 		var calls []string
@@ -116,25 +98,25 @@ func TestProviderFetch(t *testing.T) {
 		}
 	})
 
-	t.Run("login が無く agy が sign in を促して終わったら、その文を理由として読む", func(t *testing.T) {
+	t.Run("login が無く agy が sign in を促して終わったら、その文を理由にして返す", func(t *testing.T) {
 		// Arrange
 		// 偽の agy は、login が無いときの agy 1.5.25 の usage と同じく、stdout を空にして stderr に Error: の行を書いて終わる
 		bin := t.TempDir()
 		script := "#!/bin/sh\n" +
+			`if [ "$1" = --version ]; then echo 1.5.25; exit 0; fi` + "\n" +
 			`echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2` + "\n" +
 			"exit 1\n"
 		if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		_, err := runAgy(context.Background(), usageArgs...)
 
 		// Act
-		got := reason(err)
+		service := New().Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
-		if want := "Please sign in to view account usage. Launch the CLI without arguments to sign in."; got != want {
-			t.Errorf("reason() = %q, want %q", got, want)
+		if want := "agy usage failed: Please sign in to view account usage. Launch the CLI without arguments to sign in."; service.Error != want {
+			t.Errorf("Fetch() error = %q, want %q", service.Error, want)
 		}
 	})
 }
