@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -64,22 +65,22 @@ func TestProviderFetch(t *testing.T) {
 		if got := describe(service.Accounts[0].Windows); !slices.Equal(got, want) {
 			t.Errorf("Fetch() windows = %v, want %v", got, want)
 		}
-		wantCalls := []string{"--version", "-p /usage --output-format json --print-timeout 20s"}
+		wantCalls := []string{"--version", "usage --json"}
 		if !slices.Equal(calls, wantCalls) {
 			t.Errorf("agy calls = %q, want %q", calls, wantCalls)
 		}
 	})
 
-	t.Run("1.1.11 より古い agy では、--version だけを動かして理由を返す", func(t *testing.T) {
+	t.Run("1.5.22 より古い agy では、--version だけを動かして理由を返す", func(t *testing.T) {
 		// Arrange
 		var calls []string
-		provider := fakeAgy("1.1.10", "", &calls)
+		provider := fakeAgy("1.5.21", "", &calls)
 
 		// Act
 		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
-		want := report.Service{Name: "agy", Error: `agy 1.1.11 or newer is needed to read usage without spending quota (found "1.1.10")`}
+		want := report.Service{Name: "agy", Error: `agy 1.5.22 or newer is needed to read usage (found "1.5.21")`}
 		if service.Name != want.Name || service.Error != want.Error || !slices.Equal(calls, []string{"--version"}) {
 			t.Errorf("Fetch() = %+v with calls %q, want %+v with calls [--version]", service, calls, want)
 		}
@@ -110,16 +111,38 @@ func TestProviderFetch(t *testing.T) {
 		service := provider.Fetch(context.Background(), func(int, report.Account) {})
 
 		// Assert
-		if want := "agy /usage failed: not signed in"; service.Error != want {
+		if want := "agy usage failed: not signed in"; service.Error != want {
 			t.Errorf("Fetch() error = %q, want %q", service.Error, want)
+		}
+	})
+
+	t.Run("login が無く agy が sign in を促して終わったら、その文を理由として読む", func(t *testing.T) {
+		// Arrange
+		// 偽の agy は、login が無いときの agy 1.5.25 の usage と同じく、stdout を空にして stderr に Error: の行を書いて終わる
+		bin := t.TempDir()
+		script := "#!/bin/sh\n" +
+			`echo 'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.' >&2` + "\n" +
+			"exit 1\n"
+		if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		_, err := runAgy(context.Background(), usageArgs...)
+
+		// Act
+		got := reason(err)
+
+		// Assert
+		if want := "Please sign in to view account usage. Launch the CLI without arguments to sign in."; got != want {
+			t.Errorf("reason() = %q, want %q", got, want)
 		}
 	})
 }
 
 func TestSupported(t *testing.T) {
-	t.Run("--version の出力の中の最初の x.y.z を、1.1.11 と比べる", func(t *testing.T) {
+	t.Run("--version の出力の中の最初の x.y.z を、1.5.22 と比べる", func(t *testing.T) {
 		// Arrange
-		outputs := []string{"1.1.10", "agy 1.1.11\n", "Antigravity CLI 1.5.23 (build 7)", "2.0.0", "unknown"}
+		outputs := []string{"1.5.21", "agy 1.5.22\n", "Antigravity CLI 1.5.23 (build 7)", "2.0.0", "unknown"}
 
 		// Act
 		var got []bool
