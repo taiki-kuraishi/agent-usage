@@ -53,23 +53,30 @@ func New(extra []string) Provider {
 	return Provider{dirs: dirs, run: runAgy}
 }
 
-// Command は dir を HOME にした agy を返す。dir が空なら本来の HOME のまま、空でなければ macOS の Keychain ではなく dir の file に token を置く
+// Command は dir のアカウントの agy を返す。dir が空なら本来の HOME のログインで動かす。
+// 1. 自動更新を止める
+// 2. dir があれば、HOME を dir にし、token を Keychain ではなく dir の file に置き、ADC のログインを外す
+// 3. 環境から同じ名前を消してから、au の値を足す
 func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "agy", args...)
-	// agy は環境変数が重複すると先頭の値を読むので、au の値を足す前に同じ名前を消す
+	// Step 1: 自動更新を止める
+	// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
 	drop := []string{"AGY_CLI_DISABLE_AUTO_UPDATE"}
+	set := []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}
+
+	// Step 2: dir があれば、HOME を dir にし、token を Keychain ではなく dir の file に置き、ADC のログインを外す
+	// macOS では token の Keychain の枠が 1 つなので、file に置かないと dir 同士が同じ token を取り合う。AGY_ADC_AUTH は dir のログインより優先される
 	if dir != "" {
-		drop = append(drop, "HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+		drop = append(drop, "HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "AGY_ADC_AUTH")
+		set = append(set, "HOME="+dir, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true")
 	}
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+
+	// Step 3: 環境から同じ名前を消してから、au の値を足す
+	// agy は環境変数が重複すると先頭の値を読む
+	cmd := exec.CommandContext(ctx, "agy", args...)
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(drop, name)
-	})
-	if dir != "" {
-		env = append(env, "HOME="+dir, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true")
-	}
-	// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
-	cmd.Env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	}), set...)
 	return cmd
 }
 

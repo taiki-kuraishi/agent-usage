@@ -242,13 +242,14 @@ func TestProviderFetch(t *testing.T) {
 }
 
 func TestCommand(t *testing.T) {
-	t.Run("環境に AGY_CLI_FORCE_FILE_TOKEN_STORAGE と AGY_CLI_DISABLE_AUTO_UPDATE があっても、Command の値は 1 つだけにする", func(t *testing.T) {
+	t.Run("環境に AGY_CLI_FORCE_FILE_TOKEN_STORAGE と AGY_CLI_DISABLE_AUTO_UPDATE があっても Command の値は 1 つだけにし、AGY_ADC_AUTH は既定のログインにだけ渡す", func(t *testing.T) {
 		// Arrange
 		home := t.TempDir()
 		dir := filepath.Join(t.TempDir(), "work")
 		t.Setenv("HOME", home)
 		t.Setenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "false")
 		t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", "false")
+		t.Setenv("AGY_ADC_AUTH", "1")
 
 		values := func(env []string, name string) []string {
 			var got []string
@@ -266,14 +267,17 @@ func TestCommand(t *testing.T) {
 
 		// Assert
 		for _, want := range []struct {
-			name, value string
+			name  string
+			value []string
 		}{
-			{"HOME", dir},
-			{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true"},
-			{"AGY_CLI_DISABLE_AUTO_UPDATE", "true"},
+			{"HOME", []string{dir}},
+			{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", []string{"true"}},
+			{"AGY_CLI_DISABLE_AUTO_UPDATE", []string{"true"}},
+			// ADC のログインが残ると、登録した dir の行に ADC のアカウントの usage が出る
+			{"AGY_ADC_AUTH", nil},
 		} {
-			if got := values(withDir, want.name); !slices.Equal(got, []string{want.value}) {
-				t.Errorf("Command(%q) %s = %q, want [%q]", dir, want.name, got, want.value)
+			if got := values(withDir, want.name); !slices.Equal(got, want.value) {
+				t.Errorf("Command(%q) %s = %q, want %q", dir, want.name, got, want.value)
 			}
 		}
 		for _, want := range []struct {
@@ -282,6 +286,7 @@ func TestCommand(t *testing.T) {
 			{"HOME", home},
 			{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "false"},
 			{"AGY_CLI_DISABLE_AUTO_UPDATE", "true"},
+			{"AGY_ADC_AUTH", "1"},
 		} {
 			if got := values(withoutDir, want.name); !slices.Equal(got, []string{want.value}) {
 				t.Errorf("Command(\"\") %s = %q, want [%q]", want.name, got, want.value)
