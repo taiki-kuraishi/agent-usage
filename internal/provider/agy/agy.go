@@ -9,9 +9,12 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/taiki-kuraishi/agent-usage/internal/report"
@@ -21,25 +24,60 @@ import (
 // Orca と同じ -p /usage は、login が切れていると browser の OAuth を始めて待つ。usage の subcommand は sign in を促す文を出して終わる
 var usageArgs = []string{"usage", "--json"}
 
-var minVersion = [3]int{1, 5, 22}
+var statusArgs = []string{"login", "--status"}
+
+// login --status は 1.5.28 で入った
+var minVersion = [3]int{1, 5, 28}
 
 // Provider は agy の CLI の usage で、agy がログインしているアカウントの quota を読む。
 type Provider struct {
-	run func(ctx context.Context, args ...string) ([]byte, error)
+	// dirs は account の HOME。先頭は agy の既定のログインで、空なら HOME を変えない
+	dirs []string
+	// run は dir の HOME で agy を動かす
+	run func(ctx context.Context, dir string, args ...string) ([]byte, error)
 }
 
-// New は PATH の agy を自動更新なしで動かす Provider を返す。
-func New() Provider {
-	return Provider{run: runAgy}
+// New は agy の既定のログインと、extra の dir の account を読む Provider を返す。
+// 1. 既定のログインを先頭に置く
+// 2. extra を Clean し、重複を除いて並べる
+func New(extra []string) Provider {
+	// Step 1: 既定のログインを先頭に置く
+	dirs := []string{""}
+
+	// Step 2: extra を Clean し、重複を除いて並べる
+	for _, d := range extra {
+		if d = filepath.Clean(d); !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return Provider{dirs: dirs, run: runAgy}
 }
 
-// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
-func runAgy(ctx context.Context, args ...string) ([]byte, error) {
+// Command は dir を HOME にした agy を返す。dir が空なら本来の HOME のまま、空でなければ macOS の Keychain ではなく dir の file に token を置く
+func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "agy", args...)
+	// agy は環境変数が重複すると先頭の値を読むので、au の値を足す前に同じ名前を消す
+	drop := []string{"AGY_CLI_DISABLE_AUTO_UPDATE"}
+	if dir != "" {
+		drop = append(drop, "HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(drop, name)
+	})
+	if dir != "" {
+		env = append(env, "HOME="+dir, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true")
+	}
+	// agy の自動更新は quota を読む途中で CLI を入れ替えるので止める。1.4.2 は 1 ではなく true だけを受ける
+	cmd.Env = append(env, "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	return cmd
+}
+
+// runAgy は dir の HOME で agy を動かし、stdout を返す。
+func runAgy(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "agy", args...)
-	cmd.Env = append(os.Environ(), "AGY_CLI_DISABLE_AUTO_UPDATE=true")
-	return cmd.Output()
+	return Command(ctx, dir, args...).Output()
 }
 
 type envelope struct {
@@ -62,21 +100,31 @@ type envelope struct {
 	} `json:"command"`
 }
 
-// Layout は agy を、account の名前を出さずに並べる。agy の usage はアカウントの名前を返さず、失敗するとサービスの理由の 1 行になる
-func (p Provider) Layout() usage.Layout {
-	return usage.Layout{Service: "agy"}
+// accountName は dir の account の、取得の前に出す名前を返す。dir が空なら agy の既定のログイン
+func accountName(dir string) string {
+	if dir == "" {
+		return "signed-in account"
+	}
+	return dir
 }
 
-// Fetch は agy の版を確かめてから usage を動かし、agy の Service を返す。account は Service と同時にしか分からないので、done は呼ばない。
+// Layout は既定のログインと登録した dir の account を並べる。取得の後に login --status の email が分かれば email に変わる
+func (p Provider) Layout() usage.Layout {
+	accounts := make([]string, len(p.dirs))
+	for i, dir := range p.dirs {
+		accounts[i] = accountName(dir)
+	}
+	return usage.Layout{Service: "agy", Accounts: accounts}
+}
+
+// Fetch は agy の版を確かめてから account ごとに agy を並行に動かし、取れた account から done に渡して、agy の Service を返す。
 // 1. agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
-// 2. usage の出力から、quota とエラーの JSON の行を探す
-// 3. agy のエラーの行か、quota の行が無ければ、失敗として返す
-// 4. quota の群ごとに、使っている枠を並べる
-func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report.Service {
+// 2. account ごとに login --status と usage を動かし、取れた account から done に渡す
+func (p Provider) Fetch(ctx context.Context, done func(int, report.Account)) report.Service {
 	service := report.Service{Name: "agy"}
 
 	// Step 1: agy が無いか、usage の subcommand が無い古い版なら、usage を動かさずに返す
-	out, err := p.run(ctx, "--version")
+	out, err := p.run(ctx, "", "--version")
 	if errors.Is(err, exec.ErrNotFound) {
 		service.Error = "agy not found in PATH"
 		return service
@@ -91,8 +139,48 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 		return service
 	}
 
-	// Step 2: usage の出力から、quota とエラーの JSON の行を探す
-	out, runErr := p.run(ctx, usageArgs...)
+	// Step 2: account ごとに login --status と usage を動かし、取れた account から done に渡す
+	accounts := make([]report.Account, len(p.dirs))
+	var wg sync.WaitGroup
+	for i, dir := range p.dirs {
+		wg.Go(func() { accounts[i] = p.account(ctx, dir); done(i, accounts[i]) })
+	}
+	wg.Wait()
+	service.Accounts = accounts
+	return service
+}
+
+// account は 1 つの dir で agy login --status と usage を動かし、枠か、表示する失敗の文を返す。
+// 1. login --status が exit code 1 で終わったら未ログインの文を、それ以外の失敗なら動かせなかった理由を返す
+// 2. stdout の email を account の名前にする
+// 3. usage の出力から、quota とエラーの JSON の行を探す
+// 4. agy のエラーの行か、quota の行が無ければ、失敗として返す
+// 5. quota の群ごとに、使っている枠を並べる
+func (p Provider) account(ctx context.Context, dir string) report.Account {
+	account := report.Account{Name: accountName(dir)}
+
+	// Step 1: login --status が exit code 1 で終わったら未ログインの文を、それ以外の失敗なら動かせなかった理由を返す
+	out, err := p.run(ctx, dir, statusArgs...)
+	if err != nil {
+		var exit *exec.ExitError
+		switch {
+		case !errors.As(err, &exit) || exit.ExitCode() != 1:
+			account.Error = "agy login --status failed: " + reason(err)
+		case dir == "":
+			account.Error = "not signed in; run agy to sign in"
+		default:
+			account.Error = fmt.Sprintf("not signed in; sign in again with au account add agy %s", filepath.Base(dir))
+		}
+		return account
+	}
+
+	// Step 2: stdout の email を account の名前にする
+	if email := signedInAs(string(out)); email != "" {
+		account.Name = email
+	}
+
+	// Step 3: usage の出力から、quota とエラーの JSON の行を探す
+	out, runErr := p.run(ctx, dir, usageArgs...)
 	var usage, failure *envelope
 	for line := range bytes.Lines(out) {
 		var e envelope
@@ -107,21 +195,20 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 		}
 	}
 
-	// Step 3: agy のエラーの行か、quota の行が無ければ、失敗として返す
+	// Step 4: agy のエラーの行か、quota の行が無ければ、失敗として返す
 	switch {
 	case usage == nil && failure != nil:
-		service.Error = "agy usage failed: " + failure.Error
-		return service
+		account.Error = "agy usage failed: " + failure.Error
+		return account
 	case usage == nil && runErr != nil:
-		service.Error = "agy usage failed: " + reason(runErr)
-		return service
+		account.Error = "agy usage failed: " + reason(runErr)
+		return account
 	case usage == nil:
-		service.Error = "unexpected output from agy usage: no usage line"
-		return service
+		account.Error = "unexpected output from agy usage: no usage line"
+		return account
 	}
 
-	// Step 4: quota の群ごとに、使っている枠を並べる
-	account := report.Account{Name: "signed-in account"}
+	// Step 5: quota の群ごとに、使っている枠を並べる
 	for _, g := range usage.Command.Data.Groups {
 		for _, b := range g.Buckets {
 			// disabled は上限なしの意味で、空きとして描くと尽きた枠の隣に余裕を作ってしまう
@@ -137,8 +224,17 @@ func (p Provider) Fetch(ctx context.Context, _ func(int, report.Account)) report
 			account.Windows = append(account.Windows, w)
 		}
 	}
-	service.Accounts = []report.Account{account}
-	return service
+	return account
+}
+
+// signedInAs は agy login --status の出力（Signed in as <email> (Google OAuth).）から email を返す。読めなければ空を返す
+func signedInAs(out string) string {
+	_, rest, ok := strings.Cut(out, "Signed in as ")
+	if !ok {
+		return ""
+	}
+	email, _, _ := strings.Cut(rest, " (")
+	return strings.TrimSpace(email)
 }
 
 // reason は agy が失敗した理由を返す。agy は sign in を促す文などを stderr の Error: の行に書き、無ければ終了の状態を返す

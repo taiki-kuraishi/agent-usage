@@ -14,11 +14,12 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/taiki-kuraishi/agent-usage/internal/provider/agy"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/claude"
 	"github.com/taiki-kuraishi/agent-usage/internal/provider/codex"
 )
 
-var providers = []string{"claude", "codex", "opencode-go"}
+var providers = []string{"claude", "codex", "agy", "opencode-go"}
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
@@ -47,6 +48,13 @@ var clis = map[string]cli{
 		command:  codex.Command,
 		login:    []string{"login", "--device-auth"},
 		status:   []string{"login", "status"},
+		logout:   []string{"logout"},
+		signedIn: func(_ []byte, err error) bool { return err == nil },
+	},
+	"agy": {
+		command:  agy.Command,
+		login:    []string{"login", "--no-browser"},
+		status:   []string{"login", "--status"},
 		logout:   []string{"logout"},
 		signedIn: func(_ []byte, err error) bool { return err == nil },
 	},

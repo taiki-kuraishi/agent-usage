@@ -69,9 +69,14 @@ func scenario() (time.Time, []usage.Provider, map[int][]tea.Msg) {
 	providers := []usage.Provider{
 		fakeProvider{Service: "claude", Accounts: []string{"/home/me/.claude", "/home/me/work/claude"}},
 		fakeProvider{Service: "codex", Accounts: []string{"/home/me/.codex"}},
-		fakeProvider{Service: "agy"},
+		fakeProvider{Service: "agy", Accounts: []string{"signed-in account", "/home/me/.config/agent-usage/agy/work"}},
 		fakeProvider{Service: "opencode-go"},
 	}
+	agyLogin := report.Account{Name: "me@example.com", Windows: []report.Window{
+		{Name: "Gemini Models 5h", UsedPercent: 8, ResetsAt: at(2 * time.Hour)},
+		{Name: "Gemini Models weekly", UsedPercent: 77, ResetsAt: at(5 * 24 * time.Hour)},
+	}}
+	agyWork := report.Account{Name: "/home/me/.config/agent-usage/agy/work", Error: "not signed in; sign in again with au account add agy work"}
 	codex := report.Account{Name: "me@example.com", Plan: "pro", Windows: []report.Window{{Name: "weekly", UsedPercent: 40, ResetsAt: at(76 * time.Hour)}}}
 	work := report.Account{Name: "/home/me/work/claude", Error: "not signed in; sign in with au account add claude <NAME>, or run claude with this config dir"}
 	me := report.Account{Name: "me@example.com", Plan: "max_5x", Windows: []report.Window{
@@ -83,8 +88,8 @@ func scenario() (time.Time, []usage.Provider, map[int][]tea.Msg) {
 	arrivals := map[int][]tea.Msg{
 		1:   {serviceMsg{3, report.Service{Name: "opencode-go", Error: "no API key: run au account add opencode-go <NAME>"}}},
 		12:  {accountMsg{1, 0, codex}, serviceMsg{1, report.Service{Name: "codex", Accounts: []report.Account{codex}}}},
-		40:  {accountMsg{0, 1, work}},
-		45:  {serviceMsg{2, report.Service{Name: "agy", Error: "agy not found in PATH"}}},
+		40:  {accountMsg{0, 1, work}, accountMsg{2, 0, agyLogin}},
+		55:  {accountMsg{2, 1, agyWork}, serviceMsg{2, report.Service{Name: "agy", Accounts: []report.Account{agyLogin, agyWork}}}},
 		150: {accountMsg{0, 0, me}, serviceMsg{0, report.Service{Name: "claude", Accounts: []report.Account{me, work}}}},
 	}
 	return start, providers, arrivals
