@@ -20,29 +20,30 @@ import (
 
 // newAddCmd はアカウントを登録する au account add を返す。
 // 1. provider と名前を確かめ、名前は小文字にする
-// 2. DIR が空か、opencode-go に DIR が付いていれば止まる
+// 2. DIR が空か、opencode-go か agy に DIR が付いていれば止まる
 // 3. 登録済みのアカウントを読み、壊れていれば key を聞く前に止まる
 // 4. DIR があれば、絶対 path にし、dir でなければ止まる
 // 5. opencode-go は key を読む
-// 6. DIR の無い claude と codex は、au の dir で公式の CLI にログインしてもらう
+// 6. DIR の無い claude・codex・agy は、au の dir で公式の CLI にログインしてもらう
 // 7. 保存の直前に読み直し、同じ名前があれば置き換えて保存する
 func newAddCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "add <PROVIDER> <NAME> [DIR]",
 		Short: "Sign in to an account or register its dir, replacing the one with the same name",
 		Long: "Registers an account under NAME (lowercased), replacing the one with the same name.\n" +
-			"claude and codex without DIR sign in with the official CLI (claude auth login, codex login --device-auth)\n" +
+			"claude, codex and agy without DIR sign in with the official CLI (claude auth login, codex login --device-auth, agy login --no-browser)\n" +
 			"in a dir au makes at $XDG_CONFIG_HOME/agent-usage/PROVIDER/NAME (~/.config/agent-usage/... when XDG_CONFIG_HOME is unset),\n" +
 			"and are registered once signed in. Adding the same NAME again signs in again in the dir au made.\n" +
 			"claude and codex with DIR register the config dir of the account (CLAUDE_CONFIG_DIR, CODEX_HOME) without signing in.\n" +
-			"opencode-go takes no DIR, and asks for the API key without echo on a terminal and reads it from stdin otherwise.",
+			"agy and opencode-go take no DIR. opencode-go asks for the API key without echo on a terminal and reads it from stdin otherwise.",
 		Example: "  au account add claude work\n" +
 			"  au account add codex work\n" +
+			"  au account add agy work\n" +
 			"  au account add claude orca ~/.claude-orca\n" +
 			"  au account add opencode-go work",
 		Args: cobra.RangeArgs(2, 3),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-			if len(args) == 2 && args[0] != "opencode-go" {
+			if len(args) == 2 && args[0] != "opencode-go" && args[0] != "agy" {
 				return nil, cobra.ShellCompDirectiveFilterDirs
 			}
 			return completeProvider(cmd, args, toComplete)
@@ -54,7 +55,7 @@ func newAddCmd() *cobra.Command {
 				return err
 			}
 
-			// Step 2: DIR が空か、opencode-go に DIR が付いていれば止まる
+			// Step 2: DIR が空か、opencode-go か agy に DIR が付いていれば止まる
 			var dir string
 			if len(args) == 3 {
 				dir = args[2]
@@ -62,7 +63,9 @@ func newAddCmd() *cobra.Command {
 			switch {
 			case provider == "opencode-go" && dir != "":
 				return errors.New("no DIR for opencode-go; au asks for the API key")
-			case provider != "opencode-go" && len(args) == 3 && dir == "":
+			case provider == "agy" && dir != "":
+				return errors.New("no DIR for agy; au signs in with agy login")
+			case provider != "opencode-go" && provider != "agy" && len(args) == 3 && dir == "":
 				return fmt.Errorf("give the config dir of the %s account as DIR, or leave DIR out to sign in", provider)
 			}
 
@@ -91,7 +94,7 @@ func newAddCmd() *cobra.Command {
 					return err
 				}
 			default:
-				// Step 6: DIR の無い claude と codex は、au の dir で公式の CLI にログインしてもらう
+				// Step 6: DIR の無い claude・codex・agy は、au の dir で公式の CLI にログインしてもらう
 				account.Dir = accountDir(path, provider, name)
 				if err := login(cmd, provider, name, account.Dir); err != nil {
 					return err

@@ -22,7 +22,7 @@ func newRemoveCmd() *cobra.Command {
 		Use:   "remove <PROVIDER> <NAME>",
 		Short: "Remove a registered account",
 		Long: "Removes a registered account.\n" +
-			"A claude or codex account in the dir au made is signed out with the official CLI (claude auth logout, codex logout),\n" +
+			"A claude, codex or agy account in the dir au made is signed out with the official CLI (claude auth logout, codex logout, agy logout),\n" +
 			"and its dir is deleted. A dir registered with DIR is kept.",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: completeRegistered,

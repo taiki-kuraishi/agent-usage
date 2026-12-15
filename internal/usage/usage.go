@@ -11,7 +11,7 @@ import (
 // Layout は取得の前に分かる、1 つのサービスの表示の骨組み。
 type Layout struct {
 	Service string
-	// Accounts は取得の前に出す account の名前（claude・codex は dir で、取得の後に email が分かれば email に変わる）。0 件のサービスは、Fetch が返るまでサービスごと取得中にする
+	// Accounts は取得の前に出す account の名前（claude・codex は dir、agy は既定のログインの名前か dir で、取得の後に email が分かれば email に変わる）。0 件のサービスは、Fetch が返るまでサービスごと取得中にする
 	Accounts []string
 }
 

@@ -53,6 +53,32 @@ func TestRemove(t *testing.T) {
 		}
 	})
 
+	t.Run("agy の au の dir の account は、logout してから dir を消して登録を外す", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		dir := filepath.Join(filepath.Dir(path), "agy", "work")
+		mkdir(t, dir)
+		save(t, path, config.Accounts{"agy": {"work": {Dir: dir}}})
+		log := fakeAgyCLI(t, `logout) ;;`)
+
+		// Act
+		_, err := runAccount(t, "", "remove", "agy", "work")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := load(t, path); !reflect.DeepEqual(got, config.Accounts{}) {
+			t.Errorf("accounts = %+v, want empty", got)
+		}
+		if got, want := log(), "logout in "+dir+"\n"; got != want {
+			t.Errorf("agy calls =\n%s\nwant\n%s", got, want)
+		}
+		if exists(t, dir) {
+			t.Errorf("%s is kept, want it deleted", dir)
+		}
+	})
+
 	t.Run("外から登録した dir は、登録だけを外して dir を残す", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)

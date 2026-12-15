@@ -14,7 +14,7 @@ import (
 // Accounts は provider ごと、名前ごとに登録したアカウント。
 type Accounts map[string]map[string]Account
 
-// Account は登録した 1 つのアカウント。claude と codex は config の dir を、opencode-go は API key を持つ。
+// Account は登録した 1 つのアカウント。claude・codex・agy は config の dir を、opencode-go は API key を持つ。
 type Account struct {
 	Dir string `json:"dir,omitempty"`
 	Key string `json:"key,omitempty"`

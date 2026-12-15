@@ -13,17 +13,17 @@
 ╰───────────────────────────────────────────────────────────────────────────╯   
 ╭───────────────────────────────────────────────────────────────────────────╮   
 │ agy                                                                       │   
-│ agy not found in PATH                                                     │   
+│ me@example.com                                                            │   
+│   █░░░░░░░░░░░░░░░    8%  Gemini Models 5h · resets in 1h59m              │   
+│   ████████████░░░░   77%  Gemini Models weekly · resets in 4d23h          │   
+│ /home/me/.config/agent-usage/agy/work                                     │   
+│   not signed in; sign in again with au account add agy work               │   
 ╰───────────────────────────────────────────────────────────────────────────╯   
 ╭───────────────────────────────────────────────────────────────────────────╮   
 │ opencode-go                                                               │   
 │ no API key: run au account add opencode-go <NAME>                         │   
 ╰───────────────────────────────────────────────────────────────────────────╯   
-fetched 4 of 5 · 1.0s                                                           
-                                                                                
-                                                                                
-                                                                                
-                                                                                
+fetched 5 of 6 · 1.0s                                                           
                                                                                 
                                                                                 
                                                                                 

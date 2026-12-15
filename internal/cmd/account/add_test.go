@@ -117,6 +117,35 @@ func TestAdd(t *testing.T) {
 		}
 	})
 
+	t.Run("DIR の無い agy は、au の dir を 700 で作り、HOME にして login --no-browser でログインしてから登録する", func(t *testing.T) {
+		// Arrange
+		path := isolate(t)
+		log := fakeAgyCLI(t, agySignIn)
+		dir := filepath.Join(filepath.Dir(path), "agy", "work")
+
+		// Act
+		_, err := runAccount(t, "", "add", "agy", "Work")
+
+		// Assert
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := config.Accounts{"agy": {"work": {Dir: dir}}}
+		if got := load(t, path); !reflect.DeepEqual(got, want) {
+			t.Errorf("accounts = %+v, want %+v", got, want)
+		}
+		if got, want := log(), "login --no-browser in "+dir+"\nlogin --status in "+dir+"\n"; got != want {
+			t.Errorf("agy calls =\n%s\nwant\n%s", got, want)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Errorf("dir mode = %o, want 700", got)
+		}
+	})
+
 	t.Run("ログインが失敗したら、登録せずに作った dir を消す", func(t *testing.T) {
 		// Arrange
 		path := isolate(t)
@@ -246,6 +275,19 @@ func TestAdd(t *testing.T) {
 
 		// Assert
 		if got, want := err.Error(), "give the config dir of the codex account as DIR, or leave DIR out to sign in"; got != want {
+			t.Errorf("error = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("agy に DIR を付けると、agy login でログインすると返す", func(t *testing.T) {
+		// Arrange
+		isolate(t)
+
+		// Act
+		_, err := runAccount(t, "", "add", "agy", "work", t.TempDir())
+
+		// Assert
+		if got, want := err.Error(), "no DIR for agy; au signs in with agy login"; got != want {
 			t.Errorf("error = %q, want %q", got, want)
 		}
 	})

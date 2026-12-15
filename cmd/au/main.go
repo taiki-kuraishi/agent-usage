@@ -28,7 +28,8 @@ func main() {
 		Short: "Show the usage of claude, codex, agy and OpenCode Go accounts",
 		Long: "Shows the usage of the claude and codex accounts in the default config dirs\n" +
 			"(only when signed in) and of those added with au account add,\n" +
-			"of the agy login, and of every OpenCode Go API key registered with au account add opencode-go.",
+			"of the agy default login and of the agy accounts added with au account add agy,\n" +
+			"and of every OpenCode Go API key registered with au account add opencode-go.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return run(cmd.Context(), opts) },
 	}
@@ -73,7 +74,7 @@ func run(ctx context.Context, opts options) error {
 	providers := []usage.Provider{
 		claude.New(home, append(accounts.Dirs("claude"), opts.claudeDirs...)),
 		codex.New(home, append(accounts.Dirs("codex"), opts.codexDirs...)),
-		agy.New(),
+		agy.New(accounts.Dirs("agy")),
 		opencodego.New(opencodego.Keys(accounts.Keys("opencode-go"))),
 	}
 

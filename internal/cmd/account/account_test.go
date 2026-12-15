@@ -73,6 +73,31 @@ func fakeCLI(t *testing.T, name, cases string) func() string {
 	}
 }
 
+// fakeAgyCLI は PATH の先頭に、受けた引数と HOME を log に 1 行ずつ書いてから、cases の case 文で動く偽の agy を置き、log を読む関数を返す。
+func fakeAgyCLI(t *testing.T, cases string) func() string {
+	t.Helper()
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	script := "#!/bin/sh\n" +
+		`echo "$* in $HOME" >>"` + log + "\"\n" +
+		"case \"$*\" in\n" + cases + "\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() string {
+		b, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+}
+
+// agySignIn は、login --no-browser で token を file に置き、login --status で実物と同じくその有無で終了の状態を返す偽の agy の case 文。
+const agySignIn = `"login --no-browser") mkdir -p "$HOME/.gemini/antigravity-cli" && touch "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ;;
+"login --status") [ -e "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 1 ;;`
+
 // claudeSignIn は、auth login で .credentials.json を作り、auth status で実物と同じくその有無を loggedIn と終了の状態で返す偽の claude の case 文。
 const claudeSignIn = `"auth login") touch "$CLAUDE_CONFIG_DIR/.credentials.json" ;;
 "auth status --json") if [ -e "$CLAUDE_CONFIG_DIR/.credentials.json" ]; then echo '{"loggedIn":true}'; else echo '{"loggedIn":false}'; exit 1; fi ;;`
